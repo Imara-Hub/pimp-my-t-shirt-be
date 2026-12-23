@@ -33,6 +33,8 @@ const config: CodegenConfig = {
           Customer: '../../modules/customers/model.js#CustomerRecord',
           DevPhoneConfirmation: '../../modules/customers/model.js#PhoneConfirmationRecord',
           DevSms: '../../providers/sms/console.js#SentSms',
+          DeliveryZone: '../../modules/delivery/model.js#DeliveryZoneRecord',
+          DeliveryOptions: '../../modules/delivery/service.js#DeliveryOptionsView',
         },
       },
     },

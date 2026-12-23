@@ -4,6 +4,8 @@ import { authResolvers } from './auth/resolvers.js';
 import { catalogueResolvers } from './catalogue/resolvers.js';
 import { customersDevResolvers } from './customers/dev.resolvers.js';
 import { customersResolvers } from './customers/resolvers.js';
+import { deliveryDevResolvers } from './delivery/dev.resolvers.js';
+import { deliveryResolvers } from './delivery/resolvers.js';
 import { settingsResolvers } from './settings/resolvers.js';
 import { staffResolvers } from './staff/resolvers.js';
 import { stockResolvers } from './stock/resolvers.js';
@@ -19,10 +21,11 @@ export const moduleResolvers: Resolvers[] = [
   catalogueResolvers,
   stockResolvers,
   customersResolvers,
+  deliveryResolvers,
 ];
 
 /**
  * Development and test only (`dev.graphql` files): never part of the production schema. They stand
  * in for flows that do not exist yet (e.g. SMS codes before checkout), so Postman can try them.
  */
-export const devModuleResolvers: Resolvers[] = [customersDevResolvers];
+export const devModuleResolvers: Resolvers[] = [customersDevResolvers, deliveryDevResolvers];

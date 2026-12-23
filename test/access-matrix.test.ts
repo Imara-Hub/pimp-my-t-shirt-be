@@ -225,6 +225,23 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
     source: `{ customer(id: "${UNKNOWN_ID}") { id } }`,
   },
+  { field: 'Query.deliveryOptions', roles: [], source: '{ deliveryOptions { zones { id } } }' },
+  {
+    field: 'Query.deliveryZones',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: '{ deliveryZones { id fee } }',
+  },
+  {
+    field: 'Mutation.createDeliveryZone',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      'mutation { createDeliveryZone(input: { name: { sw: "", en: "" }, fee: -1, estimatedDays: { min: 1, max: 1 } }) { id } }',
+  },
+  {
+    field: 'Mutation.updateDeliveryZone',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateDeliveryZone(id: "${UNKNOWN_ID}", input: { fee: 1 }) { id } }`,
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',
@@ -250,6 +267,11 @@ const OPERATIONS: Operation[] = [
     field: 'Mutation.devRecordCustomer',
     roles: [],
     source: 'mutation { devRecordCustomer(input: { phone: "x", name: "x" }) { id } }',
+  },
+  {
+    field: 'Query.devQuoteDelivery',
+    roles: [],
+    source: '{ devQuoteDelivery(method: PICKUP, subtotal: 1000) { fee } }',
   },
 ];
 
