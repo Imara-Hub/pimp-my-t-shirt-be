@@ -1,0 +1,163 @@
+enum LiveSessionStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  ENDED
+}
+
+"A product of a live session as staff see it."
+type LiveSessionProduct {
+  product: CatalogueProduct!
+  "Whole TZS, for every size and colour, only while the session is LIVE."
+  livePrice: Int!
+  "Most units at the live price; null = only stock limits it."
+  quantityLimit: Int
+  "Units in orders that are not expired or cancelled."
+  sold: Int!
+  "Units still sellable at the live price; null without a limit."
+  left: Int
+  "Most units one phone number can buy at the live price."
+  maxPerBuyer: Int
+}
+
+"Results of a session: orders placed at its live prices."
+type LiveSessionResults {
+  "Times the link was opened."
+  visits: Int!
+  ordersPlaced: Int!
+  "Not expired or cancelled."
+  orders: Int!
+  "Units at the live price in those orders."
+  units: Int!
+  "Totals of those orders, in whole TZS."
+  revenue: Int!
+  paidRevenue: Int!
+  unpaidRevenue: Int!
+}
+
+"A TikTok live session (staff)."
+type LiveSession {
+  id: ID!
+  "Short code: the link is /l/{code}."
+  code: String!
+  title: LocalizedText!
+  status: LiveSessionStatus!
+  startsAt: DateTime
+  endsAt: DateTime
+  payOnDeliveryEnabled: Boolean!
+  products: [LiveSessionProduct!]!
+  results: LiveSessionResults!
+  startedAt: DateTime
+  endedAt: DateTime
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type LiveSessionEdge {
+  cursor: String!
+  node: LiveSession!
+}
+
+type LiveSessionConnection {
+  edges: [LiveSessionEdge!]!
+  pageInfo: PageInfo!
+}
+
+"A product on a live link (storefront)."
+type LiveOffer {
+  "Null when the product is no longer on sale."
+  product: Product
+  "The live price; null when the session is not live (the normal prices apply)."
+  livePrice: Int
+  "Nothing left at the live price."
+  soldOut: Boolean!
+  "Most a buyer can take at the live price; null = no limit."
+  maxPerBuyer: Int
+}
+
+"What /l/{code} and /live show. An ended session still shows its products, at normal prices."
+type LiveLink {
+  code: String!
+  title: LocalizedText!
+  status: LiveSessionStatus!
+  "Live prices apply now."
+  isLive: Boolean!
+  "The session is over: show the products with their normal prices."
+  ended: Boolean!
+  startsAt: DateTime
+  endsAt: DateTime
+  "Pay on delivery can be chosen for the live prices (the delivery zone must allow it too)."
+  payOnDeliveryEnabled: Boolean!
+  offers: [LiveOffer!]!
+}
+
+input LiveSessionProductInput {
+  productId: ID!
+  livePrice: Int!
+  quantityLimit: Int
+  maxPerBuyer: Int
+}
+
+input CreateLiveSessionInput {
+  title: LocalizedTextInput!
+  startsAt: DateTime
+  endsAt: DateTime
+  "Default true."
+  payOnDeliveryEnabled: Boolean
+  "1 or 2 products."
+  products: [LiveSessionProductInput!]!
+}
+
+input UpdateLiveSessionInput {
+  title: LocalizedTextInput
+  startsAt: DateTime
+  endsAt: DateTime
+  payOnDeliveryEnabled: Boolean
+  "Replaces the list (1 or 2). Units already sold are kept."
+  products: [LiveSessionProductInput!]
+}
+
+extend type CartLine {
+  "The live session's price applies to this line."
+  live: Boolean!
+}
+
+extend type CartQuote {
+  "Code of the live session whose prices apply now; null when none do."
+  liveCode: String
+}
+
+extend type OrderLine {
+  "Sold at a live session's price."
+  live: Boolean!
+}
+
+extend type PublicOrderLine {
+  live: Boolean!
+}
+
+extend type Order {
+  liveSession: LiveSession @staff(roles: [MANAGER])
+}
+
+extend type Query {
+  liveSessions(first: Int = 20, after: String, status: LiveSessionStatus): LiveSessionConnection!
+    @staff(roles: [MANAGER])
+  liveSession(id: ID!): LiveSession @staff(roles: [MANAGER])
+  "The link without counting a visit. NOT_FOUND for an unknown or draft session."
+  liveLink(code: String!): LiveLink! @public
+  "The session that is live now, for the /live page; null when none is."
+  currentLive: LiveLink @public
+}
+
+extend type Mutation {
+  createLiveSession(input: CreateLiveSessionInput!): LiveSession! @staff(roles: [MANAGER])
+  "Also while LIVE: new prices and limits apply to the next checkout, never to placed orders."
+  updateLiveSession(id: ID!, input: UpdateLiveSessionInput!): LiveSession! @staff(roles: [MANAGER])
+  "Schedule (needs a future startsAt), start, end early or move back to draft."
+  setLiveSessionStatus(id: ID!, status: LiveSessionStatus!): LiveSession! @staff(roles: [MANAGER])
+  "Opening /l/{code}: counts a visit and returns the link."
+  openLiveLink(code: String!): LiveLink! @public
+  "The buyer came from /l/{code}: its live prices apply to this cart while it is LIVE. Null unlinks."
+  setCartLiveSession(token: String!, code: String): CartQuote! @public
+}

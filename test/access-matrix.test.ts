@@ -365,6 +365,43 @@ const OPERATIONS: Operation[] = [
     source: `mutation { recordPaymentRefund(paymentId: "${UNKNOWN_ID}", input: { method: CASH, reference: "xxx" }) { id } }`,
   },
   {
+    field: 'Query.liveSessions',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ liveSessions { edges { cursor } } }',
+  },
+  {
+    field: 'Query.liveSession',
+    roles: ['OWNER', 'MANAGER'],
+    source: `{ liveSession(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  { field: 'Query.liveLink', roles: [], source: '{ liveLink(code: "ZZZZZZ") { code } }' },
+  { field: 'Query.currentLive', roles: [], source: '{ currentLive { code } }' },
+  {
+    field: 'Mutation.createLiveSession',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { createLiveSession(input: { title: { sw: "a", en: "a" }, products: [{ productId: "${UNKNOWN_ID}", livePrice: 1 }] }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateLiveSession',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateLiveSession(id: "${UNKNOWN_ID}", input: {}) { id } }`,
+  },
+  {
+    field: 'Mutation.setLiveSessionStatus',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { setLiveSessionStatus(id: "${UNKNOWN_ID}", status: ENDED) { id } }`,
+  },
+  {
+    field: 'Mutation.openLiveLink',
+    roles: [],
+    source: 'mutation { openLiveLink(code: "ZZZZZZ") { code } }',
+  },
+  {
+    field: 'Mutation.setCartLiveSession',
+    roles: [],
+    source: 'mutation { setCartLiveSession(token: "x", code: null) { total } }',
+  },
+  {
     field: 'Query.notificationOutbox',
     roles: ['OWNER', 'MANAGER'],
     source: '{ notificationOutbox { edges { cursor } } }',

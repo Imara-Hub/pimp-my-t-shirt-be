@@ -2,13 +2,16 @@ import DataLoader from 'dataloader';
 import { Types } from 'mongoose';
 import {
   CategoryModel,
+  ProductModel,
   VariantModel,
   type CategoryRecord,
+  type ProductRecord,
   type VariantRecord,
 } from '../modules/catalogue/model.js';
 import { slugsOfProducts } from '../modules/catalogue/service.js';
 import type { ShopSettingsRecord } from '../modules/settings/model.js';
 import { getSettings } from '../modules/settings/service.js';
+import { LiveProductModel, type LiveProductRecord } from '../modules/live/model.js';
 import { OutboxModel, type OutboxRecord } from '../modules/notifications/model.js';
 import { PaymentModel, type PaymentRecord } from '../modules/payments/model.js';
 import { StaffModel, type StaffRecord } from '../modules/staff/model.js';
@@ -46,6 +49,9 @@ export function createLoaders() {
     categoryById: byIdLoader((ids) =>
       CategoryModel.find({ _id: { $in: ids } }).lean<CategoryRecord[]>(),
     ),
+    productById: byIdLoader((ids) =>
+      ProductModel.find({ _id: { $in: ids } }).lean<ProductRecord[]>(),
+    ),
     /** Every variant (active or not) of each product. */
     variantsByProductId: new DataLoader<string, VariantRecord[]>(async (productIds) => {
       const rows = await VariantModel.find({
@@ -61,6 +67,16 @@ export function createLoaders() {
         .sort({ createdAt: -1, _id: -1 })
         .lean<PaymentRecord[]>();
       return groupedBy(orderIds, rows, (r) => r.orderId.toString());
+    }),
+    /** The active products of each live session, in their order. */
+    liveProductsBySessionId: new DataLoader<string, LiveProductRecord[]>(async (sessionIds) => {
+      const rows = await LiveProductModel.find({
+        sessionId: { $in: sessionIds.map((id) => new Types.ObjectId(id)) },
+        active: true,
+      })
+        .sort({ position: 1 })
+        .lean<LiveProductRecord[]>();
+      return groupedBy(sessionIds, rows, (r) => r.sessionId.toString());
     }),
     /** Every outbox message about each order, oldest first. */
     notificationsByOrderId: new DataLoader<string, OutboxRecord[]>(async (orderIds) => {

@@ -44,10 +44,12 @@ import {
   sendPhoneCode,
 } from '../customers/confirmation.js';
 import { recordCustomerFromOrder } from '../customers/service.js';
+import { takeLiveUnits } from '../live/service.js';
 import { alertNewOrder, notifyBuyer } from '../notifications/service.js';
 import { getSettings } from '../settings/service.js';
 import type { ReservationRecord } from '../stock/model.js';
 import { confirmReservation, onHoldExpired, reserveStock } from '../stock/service.js';
+import { orderMoved } from './hooks.js';
 import { OrderModel, type OrderLineRecord, type OrderRecord } from './model.js';
 
 /** Who is calling, for the per-IP limits. */
@@ -143,7 +145,7 @@ async function repeatOf(clientRequestId: string, cartToken: string): Promise<Ord
 }
 
 function snapshotLines(quote: CartQuote): OrderLineRecord[] {
-  return quote.lines.map(({ line, view, unitPrice, lineTotal }) => {
+  return quote.lines.map(({ line, view, unitPrice, live, lineTotal }) => {
     // readyForCheckout guarantees every line is for sale, so view and unitPrice are set.
     const { variant, product } = view!;
     const colour = product.colours.find((c) => c._id.equals(variant.colourId))!;
@@ -158,6 +160,7 @@ function snapshotLines(quote: CartQuote): OrderLineRecord[] {
       unitCost: variantCost(variant, product),
       quantity: line.quantity,
       lineTotal,
+      live,
     };
   });
 }
@@ -255,6 +258,17 @@ async function createOrder(
     },
     session,
   );
+  // Live prices: the units are counted in this transaction, like the stock (Feature 14).
+  if (quote.live) {
+    await takeLiveUnits(
+      quote.live,
+      quote.lines
+        .filter((l) => l.live)
+        .map((l) => ({ productId: l.view!.product._id, quantity: l.line.quantity })),
+      input.customer.phone,
+      session,
+    );
+  }
   const customer = await recordCustomerFromOrder(
     {
       phone: input.customer.phone,
@@ -285,7 +299,8 @@ async function createOrder(
     publicCode: randomCode(PUBLIC_CODE_LENGTH),
     clientRequestId: input.clientRequestId,
     cartTokenHash: cart.tokenHash,
-    channel: OrderChannel.WEB,
+    channel: quote.live ? OrderChannel.TIKTOK_LIVE : OrderChannel.WEB,
+    liveSessionId: quote.live?.session._id ?? null,
     status: OrderStatus.PENDING,
     paymentStatus: PaymentStatus.UNPAID,
     paymentMethod: input.paymentMethod,
@@ -381,6 +396,7 @@ export async function moveOrder(
   ).lean<OrderRecord>();
   if (!moved)
     throw new AppError(ErrorCode.INVALID_STATUS_TRANSITION, 'The order changed meanwhile');
+  await orderMoved(moved, current.status, session);
   return moved;
 }
 

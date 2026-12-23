@@ -115,6 +115,16 @@ export const ErrorCode = {
   AMOUNT_TOO_HIGH: 'AMOUNT_TOO_HIGH',
   /** No money is waiting to be refunded here. */
   NOTHING_TO_REFUND: 'NOTHING_TO_REFUND',
+  /** The live session ended (or its end time passed) while the buyer was checking out. */
+  LIVE_ENDED: 'LIVE_ENDED',
+  /** The live quantity of a product is used up (details: productId, left). */
+  LIVE_SOLD_OUT: 'LIVE_SOLD_OUT',
+  /** This phone already bought the most allowed at the live price (details: productId, max, bought). */
+  LIVE_BUYER_LIMIT: 'LIVE_BUYER_LIMIT',
+  /** Another session is already LIVE. */
+  LIVE_ALREADY_RUNNING: 'LIVE_ALREADY_RUNNING',
+  /** The session cannot start like this (details: why). */
+  LIVE_NOT_READY: 'LIVE_NOT_READY',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

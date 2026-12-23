@@ -21,6 +21,7 @@ import { zObjectId } from '../../shared/schemas.js';
 import { variantPrice } from '../catalogue/pricing.js';
 import { loadSaleViews, type SaleView } from '../catalogue/service.js';
 import { quoteDelivery, type DeliveryQuote } from '../delivery/service.js';
+import { liveLeft, liveOffer, sessionIdForCode, type LiveOffer } from '../live/service.js';
 import { availableOf } from '../stock/service.js';
 import { CartModel, type CartLineRecord, type CartRecord } from './model.js';
 
@@ -105,6 +106,18 @@ async function requireSellable(variantId: Types.ObjectId): Promise<SaleView> {
   return view;
 }
 
+/** The live session's offer for this cart, if it came from one that is LIVE now. */
+const offerOf = (cart: CartRecord, session?: ClientSession) =>
+  cart.liveSessionId ? liveOffer(cart.liveSessionId, session) : Promise.resolve(null);
+
+/** The price this cart pays: the live price while its session is LIVE, else the normal price. */
+function unitPriceFor(view: SaleView, offer: LiveOffer | null): { price: number; live: boolean } {
+  const live = offer?.products.get(view.product._id.toHexString());
+  return live
+    ? { price: live.livePrice, live: true }
+    : { price: variantPrice(view.variant, view.product), live: false };
+}
+
 /** Refuses a quantity the shop cannot sell now. The number left is given only in that case. */
 function checkStock(view: SaleView, quantity: number): void {
   const left = availableOf(view.variant);
@@ -154,7 +167,12 @@ export async function addCartItem(
           },
           { $inc: { 'lines.$.quantity': input.quantity }, $set: { expiresAt: expiry() } },
         )
-      : await addLine(cart, variantId, input.quantity, variantPrice(view.variant, view.product));
+      : await addLine(
+          cart,
+          variantId,
+          input.quantity,
+          unitPriceFor(view, await offerOf(cart)).price,
+        );
     if (result.modifiedCount === 1) return reload(cart._id);
     cart = await reload(cart._id); // changed meanwhile: decide again from what it holds now
   }
@@ -226,6 +244,26 @@ async function pullLine(cart: CartRecord, variantId: Types.ObjectId): Promise<Ca
   return reload(cart._id);
 }
 
+// --- live session ---
+
+/**
+ * Links the cart to the live session the buyer came from (`/l/{code}`); null unlinks it. Its live
+ * prices apply only while it is LIVE; an ended session's link is accepted and simply gives normal
+ * prices (the quote shows the change).
+ */
+export async function setCartLiveSession(
+  token: unknown,
+  rawCode: unknown,
+  meta: CartMeta,
+): Promise<CartRecord> {
+  await cartLimits.writesByIp.hit(ipOf(meta));
+  const cart = await requireCart(token);
+  const liveSessionId =
+    rawCode === null || rawCode === undefined ? null : await sessionIdForCode(rawCode);
+  await CartModel.updateOne({ _id: cart._id }, { $set: { liveSessionId, expiresAt: expiry() } });
+  return reload(cart._id);
+}
+
 // --- delivery choice --------------------------------------------------------------------------
 
 const DeliveryChoiceInput = z
@@ -276,6 +314,8 @@ export interface CartQuoteLine {
   view: SaleView | null;
   /** Today's price; null when the item is not for sale. */
   unitPrice: number | null;
+  /** The live session's price applies. */
+  live: boolean;
   lineTotal: number;
   issues: CartIssue[];
 }
@@ -287,6 +327,8 @@ export interface CartQuote {
   /** Lines that are for sale, at today's prices. */
   subtotal: number;
   delivery: DeliveryQuote | null;
+  /** The live session's offer, when its prices apply to this cart now. */
+  live: LiveOffer | null;
   total: number;
   paymentMethods: PaymentMethod[];
   issues: CartIssue[];
@@ -307,17 +349,22 @@ const issue = (
   ...extra,
 });
 
-function quoteLine(line: CartLineRecord, view: SaleView | undefined): CartQuoteLine {
+function quoteLine(
+  line: CartLineRecord,
+  view: SaleView | undefined,
+  offer: LiveOffer | null,
+): CartQuoteLine {
   if (!view?.sellable) {
     return {
       line,
       view: view ?? null,
       unitPrice: null,
+      live: false,
       lineTotal: 0,
       issues: [issue(CartIssueCode.UNAVAILABLE, line.variantId)],
     };
   }
-  const unitPrice = variantPrice(view.variant, view.product);
+  const { price: unitPrice, live } = unitPriceFor(view, offer);
   const issues: CartIssue[] = [];
   if (unitPrice !== line.seenUnitPrice) {
     issues.push(
@@ -332,7 +379,24 @@ function quoteLine(line: CartLineRecord, view: SaleView | undefined): CartQuoteL
   else if (line.quantity > left) {
     issues.push(issue(CartIssueCode.NOT_ENOUGH_STOCK, line.variantId, { quantityLeft: left }));
   }
-  return { line, view, unitPrice, lineTotal: unitPrice * line.quantity, issues };
+  return { line, view, unitPrice, live, lineTotal: unitPrice * line.quantity, issues };
+}
+
+/** Lines of a live product asking for more than is left at the live price (all sizes together). */
+function liveIssues(lines: CartQuoteLine[], offer: LiveOffer | null): void {
+  if (!offer) return;
+  const wanted = new Map<string, number>();
+  for (const l of lines.filter((x) => x.live)) {
+    const key = l.view!.product._id.toHexString();
+    wanted.set(key, (wanted.get(key) ?? 0) + l.line.quantity);
+  }
+  for (const l of lines.filter((x) => x.live)) {
+    const key = l.view!.product._id.toHexString();
+    const left = liveLeft(offer.products.get(key)!);
+    if (left !== null && wanted.get(key)! > left) {
+      l.issues.push(issue(CartIssueCode.LIVE_SOLD_OUT, l.line.variantId, { quantityLeft: left }));
+    }
+  }
 }
 
 /**
@@ -348,7 +412,10 @@ export async function quoteCartRecord(
     cart.lines.map((l) => l.variantId),
     session,
   );
-  const lines = cart.lines.map((l) => quoteLine(l, views.get(l.variantId.toHexString())));
+  const offer = await offerOf(cart, session);
+  const lines = cart.lines.map((l) => quoteLine(l, views.get(l.variantId.toHexString()), offer));
+  liveIssues(lines, offer);
+  const anyLive = lines.some((l) => l.live);
   const subtotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);
   const issues = lines.flatMap((l) => l.issues);
 
@@ -370,7 +437,11 @@ export async function quoteCartRecord(
   const paymentMethods: PaymentMethod[] = [];
   if (lines.length > 0) {
     paymentMethods.push(PaymentMethod.ONLINE);
-    if (delivery?.payOnDeliveryAllowed) paymentMethods.push(PaymentMethod.PAY_ON_DELIVERY);
+    // A live session can switch pay on delivery off for its prices.
+    const liveAllowsPod = !anyLive || offer!.session.payOnDeliveryEnabled;
+    if (delivery?.payOnDeliveryAllowed && liveAllowsPod) {
+      paymentMethods.push(PaymentMethod.PAY_ON_DELIVERY);
+    }
   }
   return {
     cart,
@@ -378,6 +449,7 @@ export async function quoteCartRecord(
     itemCount: cart.lines.reduce((sum, l) => sum + l.quantity, 0),
     subtotal,
     delivery,
+    live: anyLive ? offer : null,
     total: subtotal + (delivery?.fee ?? 0),
     paymentMethods,
     issues,
@@ -398,9 +470,10 @@ export async function acceptCartChanges(token: unknown, meta: CartMeta): Promise
   let cart = await requireCart(token);
   for (let attempt = 0; attempt < 10; attempt++) {
     const views = await loadSaleViews(cart.lines.map((l) => l.variantId));
+    const offer = await offerOf(cart);
     const lines = cart.lines.map((l) => {
       const view = views.get(l.variantId.toHexString());
-      return view?.sellable ? { ...l, seenUnitPrice: variantPrice(view.variant, view.product) } : l;
+      return view?.sellable ? { ...l, seenUnitPrice: unitPriceFor(view, offer).price } : l;
     });
     // Only if the lines did not change meanwhile (an item added in another tab is not accepted blind).
     const result = await CartModel.updateOne(
