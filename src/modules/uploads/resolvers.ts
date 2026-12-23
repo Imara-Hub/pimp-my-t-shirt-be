@@ -24,6 +24,12 @@ export const uploadsResolvers: Resolvers = {
     },
     completeDesignUpload: (_parent, args, ctx) =>
       uploadsService.completeDesignUpload(args, requestMeta(ctx)),
+    requestPreviewUpload: async (_parent, { input }, ctx) => {
+      const target = await uploadsService.requestPreviewUpload(actorFrom(ctx), input);
+      return { ...target, headers: headerList(target) };
+    },
+    completePreviewUpload: (_parent, { uploadId }) =>
+      uploadsService.completePreviewUpload(uploadId),
   },
   ImageUpload: {
     id: (u) => u._id.toString(),

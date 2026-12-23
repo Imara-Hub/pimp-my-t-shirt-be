@@ -14,6 +14,7 @@ import { stockResolvers } from './stock/resolvers.js';
 import { uploadsResolvers } from './uploads/resolvers.js';
 import { paymentsResolvers } from './payments/resolvers.js';
 import { liveResolvers } from './live/resolvers.js';
+import { customOrdersResolvers } from './custom-orders/resolvers.js';
 import { notificationsResolvers } from './notifications/resolvers.js';
 import { notificationsDevResolvers } from './notifications/dev.resolvers.js';
 import { paymentsDevResolvers } from './payments/dev.resolvers.js';
@@ -34,6 +35,7 @@ export const moduleResolvers: Resolvers[] = [
   paymentsResolvers,
   notificationsResolvers,
   liveResolvers,
+  customOrdersResolvers,
 ];
 
 /**

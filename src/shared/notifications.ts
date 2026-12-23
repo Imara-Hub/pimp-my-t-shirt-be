@@ -6,12 +6,16 @@ export const BuyerTemplate = {
   READY_FOR_PICKUP: 'READY_FOR_PICKUP',
   CANCELLED: 'CANCELLED',
   REFUNDED: 'REFUNDED',
+  /** Custom order (Feature 15): the quote and preview are ready to approve. */
+  CUSTOM_QUOTED: 'CUSTOM_QUOTED',
 } as const;
 export type BuyerTemplate = (typeof BuyerTemplate)[keyof typeof BuyerTemplate];
 
 /** Alerts to staff (email), in Swahili and English. */
 export const StaffTemplate = {
   NEW_ORDER: 'NEW_ORDER',
+  /** A buyer sent a custom design to quote. */
+  CUSTOM_SUBMITTED: 'CUSTOM_SUBMITTED',
   REFUND_DUE: 'REFUND_DUE',
   LOW_STOCK: 'LOW_STOCK',
 } as const;

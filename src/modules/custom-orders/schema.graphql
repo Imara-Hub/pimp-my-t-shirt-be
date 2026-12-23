@@ -1,0 +1,299 @@
+enum CustomOrderStatus {
+  SUBMITTED
+  QUOTED
+  CHANGES_REQUESTED
+  APPROVED
+  IN_PRINTING
+  PRINTED
+  REJECTED
+  CANCELLED
+}
+
+"Printing stages staff set."
+enum CustomPrintStatus {
+  IN_PRINTING
+  PRINTED
+}
+
+enum PrintPosition {
+  FRONT
+  BACK
+  LEFT_CHEST
+  RIGHT_CHEST
+  LEFT_SLEEVE
+  RIGHT_SLEEVE
+}
+
+"DTF transfer size."
+enum PrintSize {
+  A6
+  A5
+  A4
+  A3
+}
+
+"Pay the whole price online, or only the deposit (the rest at delivery or pickup)."
+enum PayChoice {
+  FULL
+  DEPOSIT
+}
+
+enum CustomPaymentStatus {
+  UNPAID
+  "Paid online (deposit or full). The money, balance and any refund are on the order from now on."
+  PAID_TO_ORDER
+}
+
+type CustomSize {
+  size: ShirtSize!
+  quantity: Int!
+}
+
+type CustomPrint {
+  position: PrintPosition!
+  size: PrintSize!
+}
+
+type CustomDelivery {
+  method: DeliveryMethod!
+  zoneId: ID
+  address: DeliveryAddress
+  pickupAddress: LocalizedText
+}
+
+"One version of the price and preview. A new quote is a new version."
+type CustomQuote {
+  version: Int!
+  "Whole TZS per shirt: the blank shirt and its printing."
+  shirtUnitPrice: Int!
+  printUnitPrice: Int!
+  "Once per order."
+  designFee: Int!
+  deliveryFee: Int!
+  units: Int!
+  total: Int!
+  "Paid online when the buyer chooses the deposit."
+  depositAmount: Int!
+  note: String
+  "The buyer must approve before this."
+  expiresAt: DateTime!
+  quotedAt: DateTime!
+  "A signed link to the preview, valid for a few minutes."
+  preview: SignedDownload!
+}
+
+type CustomApproval {
+  version: Int!
+  payChoice: PayChoice!
+  "What the online payment asks for."
+  amountDue: Int!
+  at: DateTime!
+}
+
+type CustomStatusChange {
+  from: CustomOrderStatus
+  to: CustomOrderStatus!
+  at: DateTime!
+  "SYSTEM, BUYER or a staff id."
+  by: String!
+}
+
+"The buyer's view of their custom order (by public code and phone)."
+type PublicCustomOrder {
+  "Shown as XXXX-XXXX."
+  publicCode: String!
+  status: CustomOrderStatus!
+  productName: LocalizedText!
+  colourName: LocalizedText!
+  sizes: [CustomSize!]!
+  prints: [CustomPrint!]!
+  notes: String
+  delivery: CustomDelivery!
+  "The current quote; null before the first."
+  quote: CustomQuote
+  approval: CustomApproval
+  changeRequest: String
+  rejectReason: String
+  cancelReason: String
+  "Once paid: the order's public code, to follow delivery with trackOrder."
+  orderPublicCode: String
+  "Still to pay at delivery or pickup (0 once fully paid); null before the order exists."
+  amountDue: Int
+  createdAt: DateTime!
+}
+
+type CustomCustomer {
+  name: String!
+  phone: String! @staff(roles: [OWNER, MANAGER, ORDER_STAFF])
+  email: String @staff(roles: [OWNER, MANAGER, ORDER_STAFF])
+}
+
+"A custom DTF order (staff)."
+type CustomOrder {
+  id: ID!
+  "C-000001"
+  number: String!
+  publicCode: String!
+  status: CustomOrderStatus!
+  language: String!
+  customer: CustomCustomer!
+  productId: ID!
+  colourId: ID!
+  productName: LocalizedText!
+  colourName: LocalizedText!
+  sizes: [CustomSize!]!
+  units: Int!
+  prints: [CustomPrint!]!
+  "Open it with designDownloadUrl."
+  designUploadId: ID!
+  notes: String
+  delivery: CustomDelivery!
+  "Every version, oldest first."
+  quotes: [CustomQuote!]!
+  quote: CustomQuote
+  approval: CustomApproval
+  changeRequest: String
+  rejectReason: String
+  cancelReason: String
+  paymentStatus: CustomPaymentStatus!
+  "The order made when the buyer paid (it carries the money and the delivery)."
+  order: Order
+  statusHistory: [CustomStatusChange!]!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type CustomOrderEdge {
+  cursor: String!
+  node: CustomOrder!
+}
+
+type CustomOrderConnection {
+  edges: [CustomOrderEdge!]!
+  pageInfo: PageInfo!
+}
+
+input CustomSizeInput {
+  size: ShirtSize!
+  quantity: Int!
+}
+
+input CustomPrintInput {
+  position: PrintPosition!
+  size: PrintSize!
+}
+
+input CustomDeliveryInput {
+  method: DeliveryMethod!
+  "Required for delivery."
+  zoneId: ID
+  "Required for delivery."
+  address: DeliveryAddressInput
+}
+
+input CustomCustomerInput {
+  name: String!
+  "Tanzanian mobile number, any common form."
+  phone: String!
+  email: String
+}
+
+input SubmitCustomOrderInput {
+  productId: ID!
+  colourId: ID!
+  "Each size once; at most 500 shirts in all."
+  sizes: [CustomSizeInput!]!
+  "Each position once; at most 4."
+  prints: [CustomPrintInput!]!
+  "A finished design upload (requestDesignUpload, then completeDesignUpload)."
+  designUploadId: ID!
+  "The uploadKey requestDesignUpload gave."
+  uploadKey: String!
+  notes: String
+  customer: CustomCustomerInput!
+  delivery: CustomDeliveryInput!
+  "sw (default) or en."
+  language: String
+}
+
+input QuoteCustomOrderInput {
+  shirtUnitPrice: Int!
+  printUnitPrice: Int!
+  designFee: Int!
+  "A finished preview upload (requestPreviewUpload, then completePreviewUpload)."
+  previewUploadId: ID!
+  note: String
+  "Days the buyer has to approve (default 7, at most 60)."
+  expiresInDays: Int
+}
+
+input ApproveCustomQuoteInput {
+  publicCode: String!
+  phone: String!
+  "The quote version the buyer saw."
+  version: Int!
+  payChoice: PayChoice!
+}
+
+input PayCustomOrderInput {
+  publicCode: String!
+  phone: String!
+  "Another mobile-money number to pay from (the buyer's own by default)."
+  paymentPhone: String
+}
+
+input RequestCustomChangesInput {
+  publicCode: String!
+  phone: String!
+  message: String!
+}
+
+input CustomOrderFilter {
+  status: CustomOrderStatus
+  "C-000012, 12, the public code, or a phone number."
+  search: String
+}
+
+extend type Order {
+  "Custom orders: the design fee (0 otherwise)."
+  designFee: Int!
+  "The custom order this order prints."
+  customOrder: CustomOrder
+}
+
+extend type PublicOrder {
+  "Custom orders: the design fee (0 otherwise)."
+  designFee: Int!
+}
+
+extend type Query {
+  customOrders(first: Int, after: String, filter: CustomOrderFilter): CustomOrderConnection!
+    @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  customOrder(id: ID!): CustomOrder! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  "The buyer follows their custom order. Limited per IP."
+  trackCustomOrder(publicCode: String!, phone: String!): PublicCustomOrder! @public
+}
+
+extend type Mutation {
+  "Send a design to be quoted. Limited to 20 per 10 minutes per IP."
+  submitCustomOrder(input: SubmitCustomOrderInput!): PublicCustomOrder! @public
+  "Approve exactly the quote version seen. QUOTE_CHANGED if there is a newer one; QUOTE_EXPIRED."
+  approveCustomQuote(input: ApproveCustomQuoteInput!): PublicCustomOrder! @public
+  "Ask for changes to the quote."
+  requestCustomChanges(input: RequestCustomChangesInput!): PublicCustomOrder! @public
+  """
+  Pay the approved quote online (all, or the deposit). OUT_OF_STOCK if the shirts are gone.
+  The balance is collected at delivery or pickup.
+  """
+  payCustomOrder(input: PayCustomOrderInput!): PublicCustomOrder! @public
+
+  "Price, design fee and preview; a new quote cancels an earlier approval. QUOTE_LOCKED once paid."
+  quoteCustomOrder(id: ID!, input: QuoteCustomOrderInput!): CustomOrder! @staff(roles: [MANAGER])
+  "IN_PRINTING needs the deposit (DEPOSIT_NOT_PAID); the shirts then leave the shelf for good."
+  updateCustomPrintStatus(id: ID!, status: CustomPrintStatus!): CustomOrder!
+    @staff(roles: [MANAGER, PRINT_OPERATOR])
+  "Before anything is paid."
+  rejectCustomOrder(id: ID!, reason: String!): CustomOrder! @staff(roles: [MANAGER])
+  "Cancels its order too (stock released unless printing started; paid money becomes REFUND_DUE)."
+  cancelCustomOrder(id: ID!, reason: String!): CustomOrder! @staff(roles: [MANAGER])
+}

@@ -25,6 +25,11 @@ export function normalizeTzPhone(raw: string): string | null {
 }
 
 /** A Tanzanian mobile number (can receive SMS) in E.164, or null. */
+/** True when `raw` is a Tanzanian mobile number that is `stored` (E.164) in any common form. */
+export function isSameMobile(stored: string, raw: unknown): boolean {
+  return typeof raw === 'string' && normalizeTzMobile(raw) === stored;
+}
+
 export function normalizeTzMobile(raw: string): string | null {
   const phone = normalizeTzPhone(raw);
   return phone && TZ_MOBILE.test(phone) ? phone : null;

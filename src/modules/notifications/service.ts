@@ -1,4 +1,5 @@
-import type { ClientSession } from 'mongoose';
+import type { ClientSession, Types } from 'mongoose';
+import type { LocalizedText } from '../../shared/localized.js';
 import { z } from 'zod';
 import { logger } from '../../lib/logger.js';
 import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
@@ -70,12 +71,23 @@ async function enqueue(item: QueueItem, session: ClientSession): Promise<void> {
  * A message to the buyer about their order: an SMS, and an email too when they gave one. `event`
  * makes the key unique per event (e.g. the status-history position for a second SHIPPED).
  */
+/** What a buyer message needs: an order, or a custom order (Feature 15). */
+export interface BuyerSubject {
+  _id: Types.ObjectId;
+  language: 'sw' | 'en';
+  customer: { name: string; phone: string; email: string | null };
+  publicCode: string;
+  total: number;
+  delivery: { pickupAddress: LocalizedText | null };
+}
+
 export async function notifyBuyer(
-  order: OrderRecord,
+  order: BuyerSubject,
   template: BuyerTemplate,
   event: string,
   session: ClientSession,
   extra: Partial<BuyerData> = {},
+  entityType = 'order',
 ): Promise<void> {
   const settings = await getSettings(session);
   const language = order.language;
@@ -87,8 +99,8 @@ export async function notifyBuyer(
     pickupAddress: order.delivery.pickupAddress?.[language] ?? null,
     ...extra,
   });
-  const base = { template, entityType: 'order', entityId: order._id.toHexString() };
-  const key = `order:${order._id.toHexString()}:${template}:${event}`;
+  const base = { template, entityType, entityId: order._id.toHexString() };
+  const key = `${entityType}:${order._id.toHexString()}:${template}:${event}`;
   await enqueue(
     {
       ...base,
@@ -117,6 +129,7 @@ export async function notifyBuyer(
 
 const STAFF_ALERTS: Record<StaffTemplate, StaffRole[]> = {
   NEW_ORDER: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+  CUSTOM_SUBMITTED: ['OWNER', 'MANAGER'],
   REFUND_DUE: ['OWNER', 'MANAGER'],
   LOW_STOCK: ['OWNER', 'MANAGER'],
 };

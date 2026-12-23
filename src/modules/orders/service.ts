@@ -6,7 +6,7 @@ import { formatSequence, normalizeCode, randomCode } from '../../lib/codes.js';
 import { nextSequence } from '../../lib/counters.js';
 import { logger } from '../../lib/logger.js';
 import { duplicateKeyOn } from '../../lib/mongo-errors.js';
-import { normalizeTzMobile, zTzMobile } from '../../lib/phone.js';
+import { isSameMobile, zTzMobile } from '../../lib/phone.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { sha256Hex } from '../../lib/secret-token.js';
 import { assertTransition, statusesLeadingTo } from '../../lib/state-machine.js';
@@ -31,7 +31,7 @@ import {
   TRACKING_REQUESTS_PER_IP,
 } from '../../shared/orders.js';
 import { BuyerTemplate } from '../../shared/notifications.js';
-import { zEmail } from '../../shared/schemas.js';
+import { zAddress, zEmail, zText } from '../../shared/schemas.js';
 import { CartModel } from '../cart/model.js';
 import { quoteCartRecord, requireCart, type CartQuote } from '../cart/service.js';
 import { variantCost } from '../catalogue/pricing.js';
@@ -49,7 +49,7 @@ import { alertNewOrder, notifyBuyer } from '../notifications/service.js';
 import { getSettings } from '../settings/service.js';
 import type { ReservationRecord } from '../stock/model.js';
 import { confirmReservation, onHoldExpired, reserveStock } from '../stock/service.js';
-import { orderMoved } from './hooks.js';
+import { orderMoved, orderMoving } from './hooks.js';
 import { OrderModel, type OrderLineRecord, type OrderRecord } from './model.js';
 
 /** Who is calling, for the per-IP limits. */
@@ -83,8 +83,6 @@ export const SYSTEM = 'SYSTEM';
 
 // --- placing an order -------------------------------------------------------------------------
 
-const zText = (max: number) => z.string().trim().min(1).max(max);
-
 const PlaceOrderInput = z
   .object({
     cartToken: z.string().min(20).max(100),
@@ -94,15 +92,7 @@ const PlaceOrderInput = z
     customer: z.object({ name: zText(100), phone: zTzMobile, email: zEmail.nullish() }).strict(),
     /** Pay online: another mobile-money number to pay from (the buyer's own by default). */
     paymentPhone: zTzMobile.nullish(),
-    address: z
-      .object({
-        area: z.string().trim().min(2).max(120),
-        street: zText(200).nullish(),
-        landmark: zText(200).nullish(),
-        notes: zText(300).nullish(),
-      })
-      .strict()
-      .nullish(),
+    address: zAddress.nullish(),
     /** The total the buyer saw. A different total is refused, never charged. */
     expectedTotal: z.number().int().min(0),
     language: z.enum(['sw', 'en']).default('sw'),
@@ -291,23 +281,16 @@ async function createOrder(
       )
     : null;
   const settings = await getSettings(session);
-  const seq = await nextSequence(ORDER_SEQUENCE, session);
 
-  const record: OrderRecord = {
+  const record = await newOrderRecord(session, {
     _id: orderId,
-    number: formatSequence(ORDER_NUMBER_PREFIX, seq),
-    publicCode: randomCode(PUBLIC_CODE_LENGTH),
     clientRequestId: input.clientRequestId,
     cartTokenHash: cart.tokenHash,
     channel: quote.live ? OrderChannel.TIKTOK_LIVE : OrderChannel.WEB,
     liveSessionId: quote.live?.session._id ?? null,
-    status: OrderStatus.PENDING,
-    paymentStatus: PaymentStatus.UNPAID,
     paymentMethod: input.paymentMethod,
     paymentPhone:
       input.paymentMethod === PaymentMethod.ONLINE ? (input.paymentPhone ?? customer.phone) : null,
-    refundDueAt: null,
-    paidAt: null,
     language: input.language,
     customerId: customer._id,
     customer: {
@@ -336,13 +319,69 @@ async function createOrder(
       pickupAddress: delivery.method === DeliveryMethod.PICKUP ? settings.pickupAddress : null,
     },
     subtotal: quote.subtotal,
-    discount: 0,
     deliveryFee: delivery.fee,
     total: quote.total,
-    amountPaid: 0,
     reservationId: reservation._id,
     phoneConfirmationId: confirmation?.confirmation._id ?? null,
     holdExpiresAt: reservation.expiresAt!,
+    at: now,
+  });
+  await OrderModel.create([record], { session });
+  await CartModel.deleteOne({ _id: cart._id }, { session });
+  return {
+    order: (await OrderModel.findById(orderId, null, { session }).lean<OrderRecord>())!,
+    code: confirmation?.code ?? null,
+  };
+}
+
+/** What a new order must be given; everything else starts empty (no payments, notes, history). */
+export type NewOrderFields = Pick<
+  OrderRecord,
+  | '_id'
+  | 'clientRequestId'
+  | 'cartTokenHash'
+  | 'channel'
+  | 'liveSessionId'
+  | 'paymentMethod'
+  | 'paymentPhone'
+  | 'language'
+  | 'customerId'
+  | 'customer'
+  | 'lines'
+  | 'delivery'
+  | 'subtotal'
+  | 'deliveryFee'
+  | 'total'
+  | 'reservationId'
+  | 'phoneConfirmationId'
+  | 'holdExpiresAt'
+> &
+  Partial<Pick<OrderRecord, 'designFee' | 'customOrderId' | 'onlineAmount' | 'discount'>> & {
+    at: Date;
+  };
+
+/**
+ * A new PENDING, unpaid order with its staff number (W-000001, atomic counter) and a random public
+ * code. Checkout and custom orders (Feature 15) both build their orders here.
+ */
+export async function newOrderRecord(
+  session: ClientSession,
+  fields: NewOrderFields,
+): Promise<OrderRecord> {
+  const { at, ...given } = fields;
+  const seq = await nextSequence(ORDER_SEQUENCE, session);
+  return {
+    number: formatSequence(ORDER_NUMBER_PREFIX, seq),
+    publicCode: randomCode(PUBLIC_CODE_LENGTH),
+    status: OrderStatus.PENDING,
+    paymentStatus: PaymentStatus.UNPAID,
+    refundDueAt: null,
+    paidAt: null,
+    discount: 0,
+    designFee: 0,
+    customOrderId: null,
+    onlineAmount: null,
+    amountPaid: 0,
     confirmedAt: null,
     expiredAt: null,
     shippedAt: null,
@@ -356,15 +395,10 @@ async function createOrder(
     refunds: [],
     amountRefunded: 0,
     restocked: [],
-    statusHistory: [{ from: null, to: OrderStatus.PENDING, at: now, by: BUYER }],
-    createdAt: now,
-    updatedAt: now,
-  };
-  await OrderModel.create([record], { session });
-  await CartModel.deleteOne({ _id: cart._id }, { session });
-  return {
-    order: (await OrderModel.findById(orderId, null, { session }).lean<OrderRecord>())!,
-    code: confirmation?.code ?? null,
+    statusHistory: [{ from: null, to: OrderStatus.PENDING, at, by: BUYER }],
+    createdAt: at,
+    updatedAt: at,
+    ...given,
   };
 }
 
@@ -381,11 +415,10 @@ export async function moveOrder(
   session: ClientSession,
   set: Record<string, unknown> = {},
 ): Promise<OrderRecord> {
-  const current = await OrderModel.findById(id, { status: 1 }, { session }).lean<
-    Pick<OrderRecord, 'status'>
-  >();
+  const current = await OrderModel.findById(id, null, { session }).lean<OrderRecord>();
   if (!current) throw notFound('Order');
   assertTransition(ORDER_TRANSITIONS, 'order', current.status, to);
+  await orderMoving(current, to, session);
   const moved = await OrderModel.findOneAndUpdate(
     { _id: id, status: { $in: statusesLeadingTo(ORDER_TRANSITIONS, to) } },
     {
@@ -528,12 +561,11 @@ export async function trackOrder(
  * NOT_FOUND for a wrong code and a wrong phone: nothing to learn by guessing. Callers rate-limit.
  */
 export async function buyerOrder(publicCode: unknown, rawPhone: unknown): Promise<OrderRecord> {
-  const phone = typeof rawPhone === 'string' ? normalizeTzMobile(rawPhone) : null;
   const order = await byPublicCode(publicCode).catch((err: unknown) => {
     if (err instanceof AppError && err.code === ErrorCode.NOT_FOUND) return null;
     throw err;
   });
-  if (!order || !phone || order.customer.phone !== phone) throw notFound('Order');
+  if (!order || !isSameMobile(order.customer.phone, rawPhone)) throw notFound('Order');
   return order;
 }
 

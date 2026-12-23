@@ -330,6 +330,28 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
   `setLiveSessionStatus`, `liveSessions`, `liveSession` with results (visits, orders, units, revenue,
   paid and unpaid).
 
+### Custom DTF orders
+
+- The buyer uploads a design (`requestDesignUpload`, then `completeDesignUpload`) and sends
+  `submitCustomOrder`: shirt, colour, sizes and quantities, print positions and sizes, notes, delivery,
+  and the design's `uploadKey` (proof it is theirs). Staff are alerted.
+- Staff (OWNER, MANAGER) upload a private preview (`requestPreviewUpload`, `completePreviewUpload`)
+  and `quoteCustomOrder`: shirt, print and design fee. The server adds the zone's delivery fee and
+  works out the total and the deposit (`depositPercent`, 50% by default, rounded up). Each quote is
+  a new version; quoting again cancels an earlier approval. `QUOTE_LOCKED` once money was paid.
+- The buyer follows it with `trackCustomOrder(publicCode, phone)`, opens the preview through a
+  short-lived signed link, and `approveCustomQuote`s exactly the version they saw (`QUOTE_CHANGED`,
+  `QUOTE_EXPIRED`) choosing `FULL` or `DEPOSIT`, or `requestCustomChanges`.
+- `payCustomOrder` makes a normal order (snapshots, design fee, `onlineAmount` = what is paid now),
+  holds the shirts and sends the mobile-money prompt. A paid deposit makes the order `CONFIRMED` and
+  `PARTIALLY_PAID`; the balance is recorded at delivery or pickup like any order. If the hold ran out,
+  paying again is allowed: the stock is reserved when the money arrives, or it becomes `REFUND_DUE`.
+- Printing (`updateCustomPrintStatus`, OWNER, MANAGER, PRINT_OPERATOR): `IN_PRINTING` needs the
+  deposit (`DEPOSIT_NOT_PAID`) and takes the shirts off the shelf for good (reservation COMMITTED;
+  never restocked). The order can be packed only after `PRINTED` (`NOT_PRINTED`).
+- `rejectCustomOrder` before payment; `cancelCustomOrder` also cancels its order (paid money becomes
+  `REFUND_DUE`). Print operators do not see the buyer's phone or email.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

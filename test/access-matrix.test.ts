@@ -419,6 +419,76 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER', 'MANAGER'],
     source: `mutation { retryNotification(id: "${UNKNOWN_ID}") { id } }`,
   },
+  // Feature 15: custom DTF orders. Unknown ids or invalid input, so nothing changes.
+  {
+    field: 'Mutation.requestPreviewUpload',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      'mutation { requestPreviewUpload(input: { contentType: "text/html", size: 10, fileName: "a.html" }) { uploadId } }',
+  },
+  {
+    field: 'Mutation.completePreviewUpload',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { completePreviewUpload(uploadId: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Query.customOrders',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF', 'PRINT_OPERATOR'],
+    source: '{ customOrders { edges { cursor } } }',
+  },
+  {
+    field: 'Query.customOrder',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF', 'PRINT_OPERATOR'],
+    source: `{ customOrder(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Query.trackCustomOrder',
+    roles: [],
+    source: '{ trackCustomOrder(publicCode: "AAAAAAAA", phone: "0712345678") { status } }',
+  },
+  {
+    field: 'Mutation.submitCustomOrder',
+    roles: [],
+    source: `mutation { submitCustomOrder(input: { productId: "${UNKNOWN_ID}", colourId: "${UNKNOWN_ID}", sizes: [], prints: [], designUploadId: "${UNKNOWN_ID}", uploadKey: "x", customer: { name: "A", phone: "0712345678" }, delivery: { method: PICKUP } }) { status } }`,
+  },
+  {
+    field: 'Mutation.approveCustomQuote',
+    roles: [],
+    source:
+      'mutation { approveCustomQuote(input: { publicCode: "AAAAAAAA", phone: "0712345678", version: 1, payChoice: FULL }) { status } }',
+  },
+  {
+    field: 'Mutation.requestCustomChanges',
+    roles: [],
+    source:
+      'mutation { requestCustomChanges(input: { publicCode: "AAAAAAAA", phone: "0712345678", message: "x" }) { status } }',
+  },
+  {
+    field: 'Mutation.payCustomOrder',
+    roles: [],
+    source:
+      'mutation { payCustomOrder(input: { publicCode: "AAAAAAAA", phone: "0712345678" }) { status } }',
+  },
+  {
+    field: 'Mutation.quoteCustomOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { quoteCustomOrder(id: "${UNKNOWN_ID}", input: { shirtUnitPrice: 1, printUnitPrice: 1, designFee: 0, previewUploadId: "${UNKNOWN_ID}" }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateCustomPrintStatus',
+    roles: ['OWNER', 'MANAGER', 'PRINT_OPERATOR'],
+    source: `mutation { updateCustomPrintStatus(id: "${UNKNOWN_ID}", status: PRINTED) { id } }`,
+  },
+  {
+    field: 'Mutation.rejectCustomOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { rejectCustomOrder(id: "${UNKNOWN_ID}", reason: "x") { id } }`,
+  },
+  {
+    field: 'Mutation.cancelCustomOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { cancelCustomOrder(id: "${UNKNOWN_ID}", reason: "x") { id } }`,
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',

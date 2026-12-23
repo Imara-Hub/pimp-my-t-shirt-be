@@ -5,6 +5,8 @@ export const UploadPurpose = {
   PRODUCT_PHOTO: 'PRODUCT_PHOTO',
   SHOP_LOGO: 'SHOP_LOGO',
   CUSTOMER_DESIGN: 'CUSTOMER_DESIGN',
+  /** Staff's preview of a custom order (Feature 15): private, kept unchanged, read via signed links. */
+  CUSTOM_PREVIEW: 'CUSTOM_PREVIEW',
 } as const;
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
 
@@ -56,6 +58,7 @@ export const UPLOAD_RULES: Record<UploadPurpose, ImageRule | DesignRule> = {
   },
   // Customer designs are printed as uploaded: the original is kept unchanged.
   CUSTOMER_DESIGN: { kind: 'design', maxBytes: 50 * MB, types: DESIGN_TYPES },
+  CUSTOM_PREVIEW: { kind: 'design', maxBytes: 20 * MB, types: DESIGN_TYPES },
 };
 
 /** Minutes the presigned upload link stays valid. */
