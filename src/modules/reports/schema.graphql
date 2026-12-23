@@ -1,0 +1,157 @@
+"Order-level groups: every money column applies."
+enum SalesGroup {
+  "Shop day (Africa/Dar_es_Salaam) the order was placed."
+  DAY
+  CHANNEL
+  PAYMENT_METHOD
+  "Delivery zone, or PICKUP."
+  ZONE
+}
+
+"Line-level groups: units and item revenue."
+enum ItemGroup {
+  PRODUCT
+  SIZE
+  "By colour name, across products."
+  COLOUR
+}
+
+enum ReportCsv {
+  SALES_BY_DAY
+  SALES_BY_CHANNEL
+  SALES_BY_PAYMENT_METHOD
+  SALES_BY_ZONE
+  SALES_BY_PRODUCT
+  SALES_BY_SIZE
+  SALES_BY_COLOUR
+  LIVE_SESSIONS
+  "Today's stock; takes no period."
+  STOCK_VALUE
+}
+
+"""
+Shop days `from` (inclusive) to `to` (exclusive), YYYY-MM-DD in Africa/Dar_es_Salaam, at most 366.
+"""
+input ReportPeriodInput {
+  from: String!
+  to: String!
+}
+
+"""
+Sold orders are confirmed or later and not cancelled or returned: orders, units and the sales
+columns count only those. Money received and refunded counts every order placed in the period.
+All amounts in whole TZS.
+"""
+type SalesRow {
+  "Day (YYYY-MM-DD), channel, payment method, zone id or PICKUP; TOTAL for the totals."
+  key: String!
+  "Zone or pickup name."
+  label: LocalizedText
+  orders: Int!
+  units: Int!
+  "Items before discounts."
+  itemsRevenue: Int!
+  discounts: Int!
+  deliveryFees: Int!
+  designFees: Int!
+  "itemsRevenue - discounts + deliveryFees + designFees."
+  sales: Int!
+  "Money that came in."
+  received: Int!
+  "Money given back."
+  refunded: Int!
+  "received - refunded."
+  netReceived: Int!
+  "Came in and must still be given back (REFUND_DUE)."
+  refundDue: Int!
+  "Still to collect on sold orders."
+  unpaid: Int!
+  "The part of unpaid on pay-on-delivery orders."
+  unpaidPayOnDelivery: Int!
+}
+
+type ReportPeriod {
+  from: String!
+  to: String!
+  "When the period starts and ends, in UTC."
+  startsAt: DateTime!
+  endsAt: DateTime!
+}
+
+type SalesReport {
+  period: ReportPeriod!
+  totals: SalesRow!
+  "Days in order, every day of the period; other groups largest sales first."
+  rows: [SalesRow!]!
+}
+
+"Sold orders only. Order discounts and fees are not split per line."
+type ItemSalesRow {
+  "Product id, size or colour name (lower case); TOTAL for the totals."
+  key: String!
+  label: LocalizedText
+  "When grouped by product (null if it no longer exists)."
+  product: Product
+  orders: Int!
+  units: Int!
+  "Line totals, before order discounts."
+  itemsRevenue: Int!
+  "Cost of the units whose cost was known when sold."
+  itemsCost: Int!
+  unitsWithoutCost: Int!
+  liveUnits: Int!
+}
+
+type ItemSalesReport {
+  period: ReportPeriod!
+  totals: ItemSalesRow!
+  "Most units first."
+  rows: [ItemSalesRow!]!
+}
+
+type StockValueRow {
+  product: Product
+  productName: LocalizedText!
+  "On the shelf for online sales, reserved units included."
+  units: Int!
+  "Units x cost, for units whose cost is known."
+  costValue: Int!
+  "Units x today's selling price."
+  retailValue: Int!
+  unitsWithoutCost: Int!
+}
+
+type StockValueTotals {
+  units: Int!
+  costValue: Int!
+  retailValue: Int!
+  unitsWithoutCost: Int!
+}
+
+type StockValueReport {
+  totals: StockValueTotals!
+  "Largest cost value first."
+  rows: [StockValueRow!]!
+}
+
+type CsvFile {
+  filename: String!
+  contentType: String!
+  "The CSV text (UTF-8, CRLF line ends, TOTAL row last where there is one)."
+  content: String!
+}
+
+extend type Query {
+  salesReport(period: ReportPeriodInput!, groupBy: SalesGroup!): SalesReport!
+    @staff(roles: [MANAGER])
+  "Sales by product, size or colour. `first` keeps the top rows: best sellers."
+  itemSalesReport(period: ReportPeriodInput!, groupBy: ItemGroup!, first: Int): ItemSalesReport!
+    @staff(roles: [MANAGER])
+  "Sessions that went live in the period, oldest first; compare their `results`."
+  liveSessionReport(period: ReportPeriodInput!): [LiveSession!]! @staff(roles: [MANAGER])
+  "Today's online stock at cost and at selling price."
+  stockValueReport: StockValueReport! @staff(roles: [MANAGER])
+  "One report as CSV. `period` is needed except for STOCK_VALUE. Names in `language` (default sw)."
+  reportCsv(report: ReportCsv!, period: ReportPeriodInput, language: Language): CsvFile!
+    @staff(roles: [MANAGER])
+}

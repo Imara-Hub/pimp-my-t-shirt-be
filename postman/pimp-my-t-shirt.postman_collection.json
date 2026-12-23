@@ -41139,6 +41139,1174 @@
           }
         }
       ]
+    },
+    {
+      "name": "17 Reports",
+      "description": "OWNER and MANAGER. Sales by day, channel, payment method and zone (every money column), and by product, size and colour (units and item revenue; best sellers with `first`). Sold orders are confirmed or later, not cancelled or returned; money received and refunded counts every order placed in the period; unpaid pay-on-delivery money is shown apart. Days are Africa/Dar_es_Salaam. Live session comparison, stock value, CSV export. These requests check that each report adds up; the exact totals against a hand-checked dataset are in Vitest.",
+      "item": [
+        {
+          "name": "Login as OWNER",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh id per run, so the staff created below never clash with earlier runs.",
+                  "pm.environment.set('runId', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('ownerToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{ownerToken}}` and a fresh `{{runId}}`."
+          }
+        },
+        {
+          "name": "Failure: salesReport without a token",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// The last 30 shop days up to today (Africa/Dar_es_Salaam is UTC+3).",
+                  "const day = (ms) => new Date(ms + 3 * 3600 * 1000).toISOString().slice(0, 10);",
+                  "pm.environment.set('reportFrom', day(Date.now() - 30 * 86400 * 1000));",
+                  "pm.environment.set('reportTo', day(Date.now() + 86400 * 1000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"DAY\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Failure: salesReport as PRINT_OPERATOR",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{printerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"DAY\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nUses `{{printerToken}}` from folder 15."
+          }
+        },
+        {
+          "name": "Failure: salesReport with the end before the start",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"2027-03-02\",\n    \"to\": \"2027-03-01\"\n  },\n  \"groupBy\": \"DAY\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Failure: salesReport with a date that does not exist",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"2027-02-30\",\n    \"to\": \"2027-03-01\"\n  },\n  \"groupBy\": \"DAY\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "salesReport by DAY",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.salesReport;",
+                  "const FIELDS = ['orders', 'units', 'itemsRevenue', 'discounts', 'deliveryFees', 'designFees', 'sales', 'received', 'refunded', 'netReceived', 'refundDue', 'unpaid', 'unpaidPayOnDelivery'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));",
+                  "",
+                  "pm.test('net = received - refunded; sales = items - discounts + fees', () => {",
+                  "  const t = r.totals;",
+                  "  pm.expect(t.netReceived).to.eql(t.received - t.refunded);",
+                  "  pm.expect(t.sales).to.eql(t.itemsRevenue - t.discounts + t.deliveryFees + t.designFees);",
+                  "  pm.expect(t.unpaidPayOnDelivery).to.be.at.most(t.unpaid);",
+                  "});",
+                  "",
+                  "pm.test('every day of the period, in order', () => {",
+                  "  pm.expect(r.rows).to.have.length(31);",
+                  "  pm.expect(r.rows[0].key).to.eql(pm.environment.get('reportFrom'));",
+                  "});",
+                  "pm.test('the period starts at midnight in Dar (21:00 UTC)', () => pm.expect(r.period.startsAt).to.match(/T21:00:00.000Z$/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"DAY\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "salesReport by CHANNEL",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.salesReport;",
+                  "const FIELDS = ['orders', 'units', 'itemsRevenue', 'discounts', 'deliveryFees', 'designFees', 'sales', 'received', 'refunded', 'netReceived', 'refundDue', 'unpaid', 'unpaidPayOnDelivery'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));",
+                  "",
+                  "pm.test('net = received - refunded; sales = items - discounts + fees', () => {",
+                  "  const t = r.totals;",
+                  "  pm.expect(t.netReceived).to.eql(t.received - t.refunded);",
+                  "  pm.expect(t.sales).to.eql(t.itemsRevenue - t.discounts + t.deliveryFees + t.designFees);",
+                  "  pm.expect(t.unpaidPayOnDelivery).to.be.at.most(t.unpaid);",
+                  "});",
+                  "pm.test('channels', () => r.rows.forEach(x => pm.expect(['WEB', 'TIKTOK_LIVE']).to.include(x.key)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"CHANNEL\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "salesReport by PAYMENT_METHOD",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.salesReport;",
+                  "const FIELDS = ['orders', 'units', 'itemsRevenue', 'discounts', 'deliveryFees', 'designFees', 'sales', 'received', 'refunded', 'netReceived', 'refundDue', 'unpaid', 'unpaidPayOnDelivery'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));",
+                  "",
+                  "pm.test('net = received - refunded; sales = items - discounts + fees', () => {",
+                  "  const t = r.totals;",
+                  "  pm.expect(t.netReceived).to.eql(t.received - t.refunded);",
+                  "  pm.expect(t.sales).to.eql(t.itemsRevenue - t.discounts + t.deliveryFees + t.designFees);",
+                  "  pm.expect(t.unpaidPayOnDelivery).to.be.at.most(t.unpaid);",
+                  "});",
+                  "pm.test('methods', () => r.rows.forEach(x => pm.expect(['ONLINE', 'PAY_ON_DELIVERY']).to.include(x.key)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"PAYMENT_METHOD\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "salesReport by ZONE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.salesReport;",
+                  "const FIELDS = ['orders', 'units', 'itemsRevenue', 'discounts', 'deliveryFees', 'designFees', 'sales', 'received', 'refunded', 'netReceived', 'refundDue', 'unpaid', 'unpaidPayOnDelivery'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));",
+                  "",
+                  "pm.test('net = received - refunded; sales = items - discounts + fees', () => {",
+                  "  const t = r.totals;",
+                  "  pm.expect(t.netReceived).to.eql(t.received - t.refunded);",
+                  "  pm.expect(t.sales).to.eql(t.itemsRevenue - t.discounts + t.deliveryFees + t.designFees);",
+                  "  pm.expect(t.unpaidPayOnDelivery).to.be.at.most(t.unpaid);",
+                  "});",
+                  "pm.test('zones have names', () => r.rows.forEach(x => pm.expect(x.label).to.not.be.null));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query SalesReport($period: ReportPeriodInput!, $groupBy: SalesGroup!) {\n  salesReport(period: $period, groupBy: $groupBy) { period { from to startsAt endsAt } totals { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } rows { key label { sw en } orders units itemsRevenue discounts deliveryFees designFees sales received refunded netReceived refundDue unpaid unpaidPayOnDelivery } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"ZONE\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "itemSalesReport by PRODUCT",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.itemSalesReport;",
+                  "const FIELDS = ['units', 'itemsRevenue', 'itemsCost', 'unitsWithoutCost', 'liveUnits'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));",
+                  "",
+                  "pm.test('most units first', () => r.rows.forEach((x, i) => i && pm.expect(x.units).to.be.at.most(r.rows[i - 1].units)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query ItemSalesReport($period: ReportPeriodInput!, $groupBy: ItemGroup!, $first: Int) {\n  itemSalesReport(period: $period, groupBy: $groupBy, first: $first) { totals { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } rows { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"PRODUCT\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSold orders only; most units first."
+          }
+        },
+        {
+          "name": "itemSalesReport by PRODUCT (best 3)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.itemSalesReport;",
+                  "const FIELDS = ['units', 'itemsRevenue', 'itemsCost', 'unitsWithoutCost', 'liveUnits'];",
+                  "",
+                  "pm.test('most units first', () => r.rows.forEach((x, i) => i && pm.expect(x.units).to.be.at.most(r.rows[i - 1].units)));",
+                  "pm.test('at most 3', () => pm.expect(r.rows.length).to.be.at.most(3));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query ItemSalesReport($period: ReportPeriodInput!, $groupBy: ItemGroup!, $first: Int) {\n  itemSalesReport(period: $period, groupBy: $groupBy, first: $first) { totals { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } rows { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"PRODUCT\",\n  \"first\": 3\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSold orders only; most units first."
+          }
+        },
+        {
+          "name": "itemSalesReport by SIZE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.itemSalesReport;",
+                  "const FIELDS = ['units', 'itemsRevenue', 'itemsCost', 'unitsWithoutCost', 'liveUnits'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));",
+                  "",
+                  "pm.test('most units first', () => r.rows.forEach((x, i) => i && pm.expect(x.units).to.be.at.most(r.rows[i - 1].units)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query ItemSalesReport($period: ReportPeriodInput!, $groupBy: ItemGroup!, $first: Int) {\n  itemSalesReport(period: $period, groupBy: $groupBy, first: $first) { totals { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } rows { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"SIZE\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSold orders only; most units first."
+          }
+        },
+        {
+          "name": "itemSalesReport by COLOUR",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.itemSalesReport;",
+                  "const FIELDS = ['units', 'itemsRevenue', 'itemsCost', 'unitsWithoutCost', 'liveUnits'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));",
+                  "",
+                  "pm.test('most units first', () => r.rows.forEach((x, i) => i && pm.expect(x.units).to.be.at.most(r.rows[i - 1].units)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query ItemSalesReport($period: ReportPeriodInput!, $groupBy: ItemGroup!, $first: Int) {\n  itemSalesReport(period: $period, groupBy: $groupBy, first: $first) { totals { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } rows { key label { sw en } product { id slug } orders units itemsRevenue itemsCost unitsWithoutCost liveUnits } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"groupBy\": \"COLOUR\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSold orders only; most units first."
+          }
+        },
+        {
+          "name": "liveSessionReport",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const s = body.data.liveSessionReport;",
+                  "pm.test('oldest first', () => s.forEach((x, i) => i && pm.expect(x.startedAt >= s[i - 1].startedAt).to.be.true));",
+                  "pm.test('results for each', () => s.forEach(x => pm.expect(x.results.orders).to.be.at.most(x.results.ordersPlaced)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query LiveSessionReport($period: ReportPeriodInput!) {\n  liveSessionReport(period: $period) { code title { sw en } startedAt endedAt results { visits ordersPlaced orders units revenue paidRevenue unpaidRevenue } }\n}\n",
+                "variables": "{\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSessions that went live in the period, oldest first, with their results."
+          }
+        },
+        {
+          "name": "stockValueReport",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.stockValueReport;",
+                  "const FIELDS = ['units', 'costValue', 'retailValue', 'unitsWithoutCost'];",
+                  "",
+                  "const sum = (rows, f) => rows.reduce((n, x) => n + x[f], 0);",
+                  "for (const f of FIELDS) pm.test(`rows add up to the totals: ${f}`, () => pm.expect(sum(r.rows, f)).to.eql(r.totals[f]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StockValueReport {\n  stockValueReport { totals { units costValue retailValue unitsWithoutCost } rows { productName { sw en } units costValue retailValue unitsWithoutCost } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nToday's online stock at cost and at selling price."
+          }
+        },
+        {
+          "name": "reportCsv: sales by day",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const f = body.data.reportCsv;",
+                  "const lines = f.content.trim().split('\\r\\n');",
+                  "pm.test('a CSV file', () => { pm.expect(f.contentType).to.eql('text/csv; charset=utf-8'); pm.expect(f.filename).to.match(/^sales_by_day_.*\\.csv$/); });",
+                  "pm.test('header, 31 days, total', () => { pm.expect(lines[0]).to.match(/^key,label,orders/); pm.expect(lines).to.have.length(33); pm.expect(lines[32]).to.match(/^TOTAL,/); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query ReportCsv($report: ReportCsv!, $period: ReportPeriodInput, $language: Language) {\n  reportCsv(report: $report, period: $period, language: $language) { filename contentType content }\n}\n",
+                "variables": "{\n  \"report\": \"SALES_BY_DAY\",\n  \"period\": {\n    \"from\": \"{{reportFrom}}\",\n    \"to\": \"{{reportTo}}\"\n  },\n  \"language\": \"EN\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nCSV text; the TOTAL row is last."
+          }
+        },
+        {
+          "name": "reportCsv: stock value (no period)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('total last', () => pm.expect(body.data.reportCsv.content.trim().split('\\r\\n').pop()).to.match(/^TOTAL,/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query ReportCsv($report: ReportCsv!, $period: ReportPeriodInput, $language: Language) {\n  reportCsv(report: $report, period: $period, language: $language) { filename contentType content }\n}\n",
+                "variables": "{\n  \"report\": \"STOCK_VALUE\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Failure: reportCsv for sales without a period",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query ReportCsv($report: ReportCsv!, $period: ReportPeriodInput, $language: Language) {\n  reportCsv(report: $report, period: $period, language: $language) { filename contentType content }\n}\n",
+                "variables": "{\n  \"report\": \"SALES_BY_PRODUCT\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        }
+      ]
     }
   ],
   "auth": {

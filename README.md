@@ -370,6 +370,24 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
   `discountCode`. Expired and cancelled orders give their use back; a payment after expiry takes it
   again.
 
+### Reports
+
+All OWNER and MANAGER. A period is shop days `from` (inclusive) to `to` (exclusive), `YYYY-MM-DD`
+in Africa/Dar_es_Salaam, at most 366 days; an order belongs to the day it was placed.
+
+- `salesReport(period, groupBy: DAY | CHANNEL | PAYMENT_METHOD | ZONE)`: every day of the period is
+  listed. **Sold** orders (confirmed or later, not cancelled or returned) give orders, units, items,
+  discounts, delivery and design fees and `sales`. **Money** counts every order placed in the
+  period: `received`, `refunded`, `netReceived` (received - refunded), `refundDue`. `unpaid` is
+  still to collect on sold orders; `unpaidPayOnDelivery` is its pay-on-delivery part.
+- `itemSalesReport(period, groupBy: PRODUCT | SIZE | COLOUR, first)`: units, item revenue (before
+  order discounts, which are not split per line), cost of the units whose cost was known, live
+  units. Most units first; `first` gives the best sellers.
+- `liveSessionReport(period)`: sessions that went live in the period, with their `results`.
+- `stockValueReport`: today's online stock at cost and at selling price (unknown costs apart).
+- `reportCsv(report, period, language)`: any of these as CSV (TOTAL row last). Cells that a
+  spreadsheet would run as formulas are prefixed with an apostrophe.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

@@ -435,6 +435,33 @@ const OPERATIONS: Operation[] = [
     source: 'mutation { setCartDiscount(token: "x", code: null) { total } }',
   },
   {
+    field: 'Query.salesReport',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      '{ salesReport(period: { from: "2027-03-01", to: "2027-03-02" }, groupBy: DAY) { totals { sales } } }',
+  },
+  {
+    field: 'Query.itemSalesReport',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      '{ itemSalesReport(period: { from: "2027-03-01", to: "2027-03-02" }, groupBy: SIZE) { totals { units } } }',
+  },
+  {
+    field: 'Query.liveSessionReport',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ liveSessionReport(period: { from: "2027-03-01", to: "2027-03-02" }) { id } }',
+  },
+  {
+    field: 'Query.stockValueReport',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ stockValueReport { totals { units } } }',
+  },
+  {
+    field: 'Query.reportCsv',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ reportCsv(report: STOCK_VALUE) { filename } }',
+  },
+  {
     field: 'Query.notificationOutbox',
     roles: ['OWNER', 'MANAGER'],
     source: '{ notificationOutbox { edges { cursor } } }',

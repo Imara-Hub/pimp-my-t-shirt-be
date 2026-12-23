@@ -60,6 +60,8 @@ const config: CodegenConfig = {
           OrderRestock: '../../modules/orders/model.js#OrderRestockRecord',
           CustomOrder: '../../modules/custom-orders/model.js#CustomOrderRecord',
           DiscountCode: '../../modules/discounts/model.js#DiscountCodeRecord',
+          ItemSalesRow: '../../modules/reports/service.js#ItemRow',
+          StockValueRow: '../../modules/reports/service.js#StockValueRow as StockValueRowRecord',
           PublicCustomOrder: '../../modules/custom-orders/model.js#CustomOrderRecord',
           CustomQuote: '../../modules/custom-orders/model.js#CustomQuoteRecord',
           CustomApproval: '../../modules/custom-orders/model.js#CustomApprovalRecord',

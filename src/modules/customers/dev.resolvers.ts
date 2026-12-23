@@ -1,3 +1,4 @@
+import { languageOf } from '../../shared/localized.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Resolvers } from '../../graphql/generated/resolvers-types.js';
@@ -25,7 +26,7 @@ export const customersDevResolvers: Resolvers = {
             phone,
             purpose: 'ORDER',
             reference: `dev-${randomUUID()}`,
-            language: language === 'EN' ? 'en' : 'sw',
+            language: languageOf(language),
           },
           session,
         ),
