@@ -7,10 +7,7 @@ import { connectTestDb, disconnectTestDb } from './helpers/db.js';
 const Sample = mongoose.model('TxSample', new Schema({ name: { type: String, required: true } }));
 
 describe('withTransaction', () => {
-  beforeAll(async () => {
-    await connectTestDb();
-    await Sample.createCollection(); // collections cannot be created inside a transaction on every server version
-  });
+  beforeAll(connectTestDb);
   afterAll(disconnectTestDb);
   beforeEach(async () => {
     await Sample.deleteMany({});

@@ -1,0 +1,60 @@
+enum StaffStatus {
+  ACTIVE
+  DISABLED
+}
+
+type Staff {
+  id: ID!
+  email: String!
+  name: String!
+  role: StaffRole!
+  status: StaffStatus!
+  "True until the staff member replaces their temporary password."
+  mustChangePassword: Boolean!
+  lastLoginAt: DateTime
+  createdAt: DateTime!
+}
+
+type StaffEdge {
+  cursor: String!
+  node: Staff!
+}
+
+type StaffConnection {
+  edges: [StaffEdge!]!
+  pageInfo: PageInfo!
+}
+
+input CreateStaffInput {
+  email: String!
+  name: String!
+  role: StaffRole!
+}
+
+"Returned once. Give the temporary password to the person; they must change it at first login."
+type StaffWithTemporaryPassword {
+  staff: Staff!
+  temporaryPassword: String!
+}
+
+extend type Query {
+  "Newest first."
+  staffMembers(
+    first: Int = 20
+    after: String
+    role: StaffRole
+    status: StaffStatus
+  ): StaffConnection! @staff(roles: [OWNER])
+  staffMember(id: ID!): Staff @staff(roles: [OWNER])
+}
+
+type Mutation {
+  createStaff(input: CreateStaffInput!): StaffWithTemporaryPassword! @staff(roles: [OWNER])
+  "Fails with LAST_OWNER when it would leave no active OWNER."
+  updateStaffRole(id: ID!, role: StaffRole!): Staff! @staff(roles: [OWNER])
+  "Ends all of that person's sessions immediately. Fails with LAST_OWNER for the last active OWNER."
+  disableStaff(id: ID!): Staff! @staff(roles: [OWNER])
+  enableStaff(id: ID!): Staff! @staff(roles: [OWNER])
+  "New temporary password for someone who forgot theirs. Ends all their sessions."
+  resetStaffPassword(id: ID!): StaffWithTemporaryPassword! @staff(roles: [OWNER])
+}

@@ -211,6 +211,3055 @@
           }
         }
       ]
+    },
+    {
+      "name": "02 Admin login",
+      "description": "Feature 2: admin login, sessions and staff management. Run the whole folder in order: each request saves the tokens and ids the next ones use.\n\nBefore the first run, set `ownerEmail` and `ownerPassword` in your environment to the OWNER created with `yarn seed:owner`.",
+      "item": [
+        {
+          "name": "Login as OWNER",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh id per run, so the staff created below never clash with earlier runs.",
+                  "pm.environment.set('runId', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('ownerToken', body.data.login.accessToken);",
+                  "",
+                  "pm.environment.set('ownerId', body.data.login.staff.id);",
+                  "pm.test('role is OWNER', () => pm.expect(body.data.login.staff.role).to.eql('OWNER'));",
+                  "const c = refreshCookie();",
+                  "pm.test('refresh cookie is set: HttpOnly, Secure, SameSite=None, Path=/graphql', () => {",
+                  "  pm.expect(c, 'Set-Cookie pmt_rt').to.not.be.null;",
+                  "  pm.expect(c.header).to.match(/HttpOnly/i);",
+                  "  pm.expect(c.header).to.match(/Secure/i);",
+                  "  pm.expect(c.header).to.match(/SameSite=None/i);",
+                  "  pm.expect(c.header).to.match(/Path=\\/graphql/i);",
+                  "});",
+                  "pm.test('refresh token is not in the body', () => pm.expect(pm.response.text()).to.not.include(c.value));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nLogs in with `{{ownerEmail}}` / `{{ownerPassword}}` (the OWNER created by `yarn seed:owner`). Saves `{{ownerToken}}` and `{{ownerId}}`. The refresh token comes only in the httpOnly `pmt_rt` cookie (SameSite=None, Secure, Path=/graphql), never in the body."
+          }
+        },
+        {
+          "name": "me (OWNER)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('is the OWNER', () => {",
+                  "  pm.expect(body.data.me.id).to.eql(pm.environment.get('ownerId'));",
+                  "  pm.expect(body.data.me.role).to.eql('OWNER');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nThe logged-in staff member."
+          }
+        },
+        {
+          "name": "Failure: me without a token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nNo Authorization header. Expect `UNAUTHENTICATED`."
+          }
+        },
+        {
+          "name": "Failure: me with an invalid token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "not-a-real-token",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nA made-up bearer token. Expect `UNAUTHENTICATED`."
+          }
+        },
+        {
+          "name": "Failure: login with a wrong password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is INVALID_CREDENTIALS', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('INVALID_CREDENTIALS'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('no refresh cookie', () => pm.expect(refreshCookie()).to.be.null);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"Definitely-Wrong-1\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nExpect `INVALID_CREDENTIALS` (the same answer as for an unknown email) and no cookie. 5 failures in 15 minutes block the email (`TOO_MANY_REQUESTS`); a successful login clears them."
+          }
+        },
+        {
+          "name": "Failure: login with invalid input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('both fields are named', () => {",
+                  "  pm.expect(body.errors[0].extensions.details.fields).to.have.keys('email', 'password');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"not-an-email\",\n    \"password\": \"\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nBad email and empty password. Expect `BAD_USER_INPUT` with `details.fields` naming both."
+          }
+        },
+        {
+          "name": "createStaff (MANAGER)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const created = body.data.createStaff;",
+                  "pm.test('created as MANAGER with a temporary password to change', () => {",
+                  "  pm.expect(created.staff.role).to.eql('MANAGER');",
+                  "  pm.expect(created.staff.status).to.eql('ACTIVE');",
+                  "  pm.expect(created.staff.mustChangePassword).to.eql(true);",
+                  "  pm.expect(created.temporaryPassword).to.be.a('string').with.length(16);",
+                  "});",
+                  "pm.environment.set('managerId', created.staff.id);",
+                  "pm.environment.set('managerEmail', created.staff.email);",
+                  "pm.environment.set('managerTempPassword', created.temporaryPassword);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"manager.{{runId}}@example.com\",\n    \"name\": \"Test Manager\",\n    \"role\": \"MANAGER\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nOWNER creates a MANAGER. The temporary password is shown only here; saves `{{managerId}}`, `{{managerEmail}}`, `{{managerTempPassword}}`."
+          }
+        },
+        {
+          "name": "createStaff (ORDER_STAFF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const created = body.data.createStaff;",
+                  "pm.test('created as ORDER_STAFF with a temporary password to change', () => {",
+                  "  pm.expect(created.staff.role).to.eql('ORDER_STAFF');",
+                  "  pm.expect(created.staff.status).to.eql('ACTIVE');",
+                  "  pm.expect(created.staff.mustChangePassword).to.eql(true);",
+                  "  pm.expect(created.temporaryPassword).to.be.a('string').with.length(16);",
+                  "});",
+                  "pm.environment.set('orderStaffId', created.staff.id);",
+                  "pm.environment.set('orderStaffEmail', created.staff.email);",
+                  "pm.environment.set('orderStaffTempPassword', created.temporaryPassword);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"orders.{{runId}}@example.com\",\n    \"name\": \"Test Order Staff\",\n    \"role\": \"ORDER_STAFF\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nSaves `{{orderStaffId}}`, `{{orderStaffEmail}}`, `{{orderStaffTempPassword}}`."
+          }
+        },
+        {
+          "name": "createStaff (PRINT_OPERATOR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const created = body.data.createStaff;",
+                  "pm.test('created as PRINT_OPERATOR with a temporary password to change', () => {",
+                  "  pm.expect(created.staff.role).to.eql('PRINT_OPERATOR');",
+                  "  pm.expect(created.staff.status).to.eql('ACTIVE');",
+                  "  pm.expect(created.staff.mustChangePassword).to.eql(true);",
+                  "  pm.expect(created.temporaryPassword).to.be.a('string').with.length(16);",
+                  "});",
+                  "pm.environment.set('printerId', created.staff.id);",
+                  "pm.environment.set('printerEmail', created.staff.email);",
+                  "pm.environment.set('printerTempPassword', created.temporaryPassword);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"printer.{{runId}}@example.com\",\n    \"name\": \"Test Printer\",\n    \"role\": \"PRINT_OPERATOR\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nSaves `{{printerId}}`, `{{printerEmail}}`, `{{printerTempPassword}}`."
+          }
+        },
+        {
+          "name": "createStaff (second OWNER)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const created = body.data.createStaff;",
+                  "pm.test('created as OWNER with a temporary password to change', () => {",
+                  "  pm.expect(created.staff.role).to.eql('OWNER');",
+                  "  pm.expect(created.staff.status).to.eql('ACTIVE');",
+                  "  pm.expect(created.staff.mustChangePassword).to.eql(true);",
+                  "  pm.expect(created.temporaryPassword).to.be.a('string').with.length(16);",
+                  "});",
+                  "pm.environment.set('owner2Id', created.staff.id);",
+                  "pm.environment.set('owner2Email', created.staff.email);",
+                  "pm.environment.set('owner2TempPassword', created.temporaryPassword);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"owner2.{{runId}}@example.com\",\n    \"name\": \"Second Owner\",\n    \"role\": \"OWNER\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nA second OWNER, used for the temporary-password and last-OWNER checks. Saves `{{owner2Id}}`, `{{owner2Email}}`, `{{owner2TempPassword}}`."
+          }
+        },
+        {
+          "name": "Failure: createStaff with an email already used",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is EMAIL_TAKEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('EMAIL_TAKEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"MANAGER.{{runId}}@EXAMPLE.COM\",\n    \"name\": \"Copy\",\n    \"role\": \"MANAGER\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nSame email as the MANAGER, in capitals. Expect `EMAIL_TAKEN`."
+          }
+        },
+        {
+          "name": "Failure: createStaff with invalid input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('both fields are named', () => pm.expect(body.errors[0].extensions.details.fields).to.have.keys('email', 'name'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"nope\",\n    \"name\": \"\",\n    \"role\": \"MANAGER\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nBad email and empty name. Expect `BAD_USER_INPUT` naming both."
+          }
+        },
+        {
+          "name": "Failure: createStaff without a token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"x.{{runId}}@example.com\",\n    \"name\": \"X\",\n    \"role\": \"MANAGER\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nExpect `UNAUTHENTICATED`."
+          }
+        },
+        {
+          "name": "Login as MANAGER (temporary password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('managerToken', body.data.login.accessToken);",
+                  "",
+                  "pm.environment.set('managerOldToken', body.data.login.accessToken);",
+                  "pm.test('must change the temporary password', () => pm.expect(body.data.login.staff.mustChangePassword).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{managerEmail}}\",\n    \"password\": \"{{managerTempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{managerToken}}` (and `{{managerOldToken}}` for a later check). `mustChangePassword` is true."
+          }
+        },
+        {
+          "name": "Failure: MANAGER calls createStaff",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"y.{{runId}}@example.com\",\n    \"name\": \"Y\",\n    \"role\": \"MANAGER\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nStaff management is OWNER only. Expect `FORBIDDEN`."
+          }
+        },
+        {
+          "name": "Failure: MANAGER lists staff",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StaffMembers($first: Int, $after: String) {\n  staffMembers(first: $first, after: $after) {\n    edges { cursor node { id email name role status mustChangePassword } }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n",
+                "variables": "{\n  \"first\": 5\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nExpect `FORBIDDEN`."
+          }
+        },
+        {
+          "name": "Login as ORDER_STAFF (temporary password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('orderStaffToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{orderStaffEmail}}\",\n    \"password\": \"{{orderStaffTempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{orderStaffToken}}`."
+          }
+        },
+        {
+          "name": "Failure: ORDER_STAFF lists staff",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{orderStaffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StaffMembers($first: Int, $after: String) {\n  staffMembers(first: $first, after: $after) {\n    edges { cursor node { id email name role status mustChangePassword } }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n",
+                "variables": "{\n  \"first\": 5\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nExpect `FORBIDDEN`."
+          }
+        },
+        {
+          "name": "Login as PRINT_OPERATOR (temporary password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('printerToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{printerEmail}}\",\n    \"password\": \"{{printerTempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{printerToken}}`."
+          }
+        },
+        {
+          "name": "Failure: PRINT_OPERATOR lists staff",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{printerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StaffMembers($first: Int, $after: String) {\n  staffMembers(first: $first, after: $after) {\n    edges { cursor node { id email name role status mustChangePassword } }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n",
+                "variables": "{\n  \"first\": 5\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nExpect `FORBIDDEN`."
+          }
+        },
+        {
+          "name": "Login as second OWNER (temporary password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('owner2Token', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{owner2Email}}\",\n    \"password\": \"{{owner2TempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{owner2Token}}`."
+          }
+        },
+        {
+          "name": "Failure: second OWNER before changing the temporary password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is PASSWORD_CHANGE_REQUIRED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('PASSWORD_CHANGE_REQUIRED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner2Token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StaffMembers($first: Int, $after: String) {\n  staffMembers(first: $first, after: $after) {\n    edges { cursor node { id email name role status mustChangePassword } }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n",
+                "variables": "{\n  \"first\": 5\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nUntil the temporary password is changed only `me`, `changePassword` and `logout` work. Expect `PASSWORD_CHANGE_REQUIRED`."
+          }
+        },
+        {
+          "name": "me (second OWNER, temporary password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('mustChangePassword is true', () => pm.expect(body.data.me.mustChangePassword).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner2Token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\n`me` still works with a pending temporary password."
+          }
+        },
+        {
+          "name": "Failure: changePassword with a weak new password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is WEAK_PASSWORD', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('WEAK_PASSWORD'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ChangePassword($input: ChangePasswordInput!) {\n  changePassword(input: $input) {\n    accessToken\n    staff { id mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"currentPassword\": \"{{managerTempPassword}}\",\n    \"newPassword\": \"short\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nShorter than 10 characters. Expect `WEAK_PASSWORD`."
+          }
+        },
+        {
+          "name": "Failure: changePassword with a wrong current password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is INVALID_CREDENTIALS', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('INVALID_CREDENTIALS'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ChangePassword($input: ChangePasswordInput!) {\n  changePassword(input: $input) {\n    accessToken\n    staff { id mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"currentPassword\": \"Not-The-Current-1\",\n    \"newPassword\": \"Another-Good-Pass-1\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nExpect `INVALID_CREDENTIALS`."
+          }
+        },
+        {
+          "name": "changePassword (MANAGER)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('managerPassword', 'Mgr-' + pm.environment.get('runId') + '-Pass!');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('mustChangePassword is now false', () => pm.expect(body.data.changePassword.staff.mustChangePassword).to.eql(false));",
+                  "pm.test('a new access token is returned', () => pm.expect(body.data.changePassword.accessToken).to.not.eql(pm.environment.get('managerOldToken')));",
+                  "pm.environment.set('managerToken', body.data.changePassword.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ChangePassword($input: ChangePasswordInput!) {\n  changePassword(input: $input) {\n    accessToken\n    staff { id mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"currentPassword\": \"{{managerTempPassword}}\",\n    \"newPassword\": \"{{managerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nReplaces the temporary password with `{{managerPassword}}` (set by the pre-request script). Ends every other session and returns a new `{{managerToken}}`."
+          }
+        },
+        {
+          "name": "Failure: MANAGER's old access token after changePassword",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerOldToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nTokens issued before the password change stop working at once. Expect `UNAUTHENTICATED`."
+          }
+        },
+        {
+          "name": "me (MANAGER, new token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('is the MANAGER, password changed', () => {",
+                  "  pm.expect(body.data.me.role).to.eql('MANAGER');",
+                  "  pm.expect(body.data.me.mustChangePassword).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nThe new token works."
+          }
+        },
+        {
+          "name": "staffMembers (first page)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const conn = body.data.staffMembers;",
+                  "pm.test('2 staff and another page', () => {",
+                  "  pm.expect(conn.edges).to.have.length(2);",
+                  "  pm.expect(conn.pageInfo.hasNextPage).to.eql(true);",
+                  "});",
+                  "pm.test('newest first: the second OWNER created last is on top', () => pm.expect(conn.edges[0].node.id).to.eql(pm.environment.get('owner2Id')));",
+                  "pm.environment.set('staffEndCursor', conn.pageInfo.endCursor);",
+                  "pm.environment.set('staffPage1Ids', JSON.stringify(conn.edges.map(e => e.node.id)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StaffMembers($first: Int, $after: String) {\n  staffMembers(first: $first, after: $after) {\n    edges { cursor node { id email name role status mustChangePassword } }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n",
+                "variables": "{\n  \"first\": 2\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nNewest first, 2 per page. Saves `{{staffEndCursor}}`."
+          }
+        },
+        {
+          "name": "staffMembers (next page)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const page1 = JSON.parse(pm.environment.get('staffPage1Ids'));",
+                  "pm.test('next page has staff, none repeated', () => {",
+                  "  pm.expect(body.data.staffMembers.edges.length).to.be.above(0);",
+                  "  body.data.staffMembers.edges.forEach(e => pm.expect(page1).to.not.include(e.node.id));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StaffMembers($first: Int, $after: String) {\n  staffMembers(first: $first, after: $after) {\n    edges { cursor node { id email name role status mustChangePassword } }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n",
+                "variables": "{\n  \"first\": 2,\n  \"after\": \"{{staffEndCursor}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nUses `after: {{staffEndCursor}}`. No staff member repeats from page 1."
+          }
+        },
+        {
+          "name": "staffMember",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('is the MANAGER', () => pm.expect(body.data.staffMember.email).to.eql(pm.environment.get('managerEmail')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query StaffMember($id: ID!) {\n  staffMember(id: $id) { id email name role status }\n}\n",
+                "variables": "{\n  \"id\": \"{{managerId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nOne staff member by id (the MANAGER)."
+          }
+        },
+        {
+          "name": "updateStaffRole (ORDER_STAFF to MANAGER)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('role is MANAGER', () => pm.expect(body.data.updateStaffRole.role).to.eql('MANAGER'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateStaffRole($id: ID!, $role: StaffRole!) {\n  updateStaffRole(id: $id, role: $role) { id role status }\n}\n",
+                "variables": "{\n  \"id\": \"{{orderStaffId}}\",\n  \"role\": \"MANAGER\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nThe new role applies to that person's next request, without logging in again."
+          }
+        },
+        {
+          "name": "Login as OWNER (refresh test)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('ownerToken', body.data.login.accessToken);",
+                  "",
+                  "pm.environment.set('refreshToken1', refreshCookie().value);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nA fresh login whose refresh token is saved as `{{refreshToken1}}`."
+          }
+        },
+        {
+          "name": "refreshSession",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const c = refreshCookie();",
+                  "pm.test('a new refresh token is set', () => {",
+                  "  pm.expect(c).to.not.be.null;",
+                  "  pm.expect(c.value).to.not.eql(pm.environment.get('refreshToken1'));",
+                  "});",
+                  "pm.environment.set('refreshToken2', c.value);",
+                  "pm.environment.set('ownerToken', body.data.refreshSession.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "pmt_rt={{refreshToken1}}"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation RefreshSession {\n  refreshSession { accessToken accessTokenExpiresAt staff { id role } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (refresh cookie).\n\nSends `{{refreshToken1}}` as the `pmt_rt` cookie. Returns a new access token and a new refresh token (`{{refreshToken2}}`); `{{refreshToken1}}` is now used up."
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "Failure: reuse an old refresh token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is REFRESH_TOKEN_REUSED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('REFRESH_TOKEN_REUSED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('cookie is cleared', () => pm.expect(refreshCookie().header).to.match(/^pmt_rt=;/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "pmt_rt={{refreshToken1}}"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation RefreshSession {\n  refreshSession { accessToken accessTokenExpiresAt staff { id role } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (refresh cookie).\n\nSends the used-up `{{refreshToken1}}` again, as a thief would. Expect `REFRESH_TOKEN_REUSED`; the whole login is ended and the cookie is cleared."
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "Failure: the newest refresh token after reuse",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is REFRESH_TOKEN_INVALID', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('REFRESH_TOKEN_INVALID'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "pmt_rt={{refreshToken2}}"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation RefreshSession {\n  refreshSession { accessToken accessTokenExpiresAt staff { id role } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (refresh cookie).\n\n`{{refreshToken2}}` belonged to the same login, so it was ended too. Expect `REFRESH_TOKEN_INVALID`."
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "Failure: refreshSession without a cookie",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is REFRESH_TOKEN_INVALID', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('REFRESH_TOKEN_INVALID'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation RefreshSession {\n  refreshSession { accessToken accessTokenExpiresAt staff { id role } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (refresh cookie).\n\nExpect `REFRESH_TOKEN_INVALID`."
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "Login as OWNER (logout test)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('ownerToken', body.data.login.accessToken);",
+                  "",
+                  "pm.environment.set('logoutRefreshToken', refreshCookie().value);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves the refresh token as `{{logoutRefreshToken}}`."
+          }
+        },
+        {
+          "name": "logout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('returns true', () => pm.expect(body.data.logout).to.eql(true));",
+                  "pm.test('cookie is cleared', () => pm.expect(refreshCookie().header).to.match(/^pmt_rt=;/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "pmt_rt={{logoutRefreshToken}}"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Logout {\n  logout\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (refresh cookie).\n\nEnds the login of `{{logoutRefreshToken}}` and clears the cookie. Always returns true. (The access token stays valid until it expires, at most 15 minutes.)"
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "Failure: refreshSession after logout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is REFRESH_TOKEN_INVALID', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('REFRESH_TOKEN_INVALID'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "pmt_rt={{logoutRefreshToken}}"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation RefreshSession {\n  refreshSession { accessToken accessTokenExpiresAt staff { id role } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (refresh cookie).\n\nExpect `REFRESH_TOKEN_INVALID`."
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "me (PRINT_OPERATOR, before disabling)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{printerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nWorks before the account is disabled."
+          }
+        },
+        {
+          "name": "disableStaff (PRINT_OPERATOR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('status is DISABLED', () => pm.expect(body.data.disableStaff.status).to.eql('DISABLED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation DisableStaff($id: ID!) {\n  disableStaff(id: $id) { id status }\n}\n",
+                "variables": "{\n  \"id\": \"{{printerId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nDisables the account and ends all its sessions immediately."
+          }
+        },
+        {
+          "name": "Failure: disabled PRINT_OPERATOR's token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{printerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nThe same token as two requests ago. Expect `UNAUTHENTICATED`."
+          }
+        },
+        {
+          "name": "Failure: disabled PRINT_OPERATOR logs in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is ACCOUNT_DISABLED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('ACCOUNT_DISABLED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{printerEmail}}\",\n    \"password\": \"{{printerTempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nRight password, disabled account. Expect `ACCOUNT_DISABLED`."
+          }
+        },
+        {
+          "name": "enableStaff (PRINT_OPERATOR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('status is ACTIVE', () => pm.expect(body.data.enableStaff.status).to.eql('ACTIVE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation EnableStaff($id: ID!) {\n  enableStaff(id: $id) { id status }\n}\n",
+                "variables": "{\n  \"id\": \"{{printerId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nThe account can log in again."
+          }
+        },
+        {
+          "name": "resetStaffPassword (MANAGER)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.resetStaffPassword;",
+                  "pm.test('new temporary password, must be changed', () => {",
+                  "  pm.expect(r.temporaryPassword).to.be.a('string').with.length(16);",
+                  "  pm.expect(r.staff.mustChangePassword).to.eql(true);",
+                  "});",
+                  "pm.environment.set('managerTempPassword', r.temporaryPassword);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ResetStaffPassword($id: ID!) {\n  resetStaffPassword(id: $id) {\n    temporaryPassword\n    staff { id mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"id\": \"{{managerId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nFor a forgotten password: a new temporary password (saved as `{{managerTempPassword}}`); all the MANAGER's sessions end."
+          }
+        },
+        {
+          "name": "Failure: MANAGER's token after the reset",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{managerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Me {\n  me { id email name role status mustChangePassword lastLoginAt }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nExpect `UNAUTHENTICATED`."
+          }
+        },
+        {
+          "name": "Login as MANAGER (new temporary password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('managerToken', body.data.login.accessToken);",
+                  "",
+                  "pm.test('must change the temporary password', () => pm.expect(body.data.login.staff.mustChangePassword).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{managerEmail}}\",\n    \"password\": \"{{managerTempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nThe reset password works and must be changed."
+          }
+        },
+        {
+          "name": "disableStaff (second OWNER)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('status is DISABLED', () => pm.expect(body.data.disableStaff.status).to.eql('DISABLED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation DisableStaff($id: ID!) {\n  disableStaff(id: $id) { id status }\n}\n",
+                "variables": "{\n  \"id\": \"{{owner2Id}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nLeaves `{{ownerEmail}}` as the only active OWNER, for the next two checks."
+          }
+        },
+        {
+          "name": "Failure: demote the last active OWNER",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is LAST_OWNER', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('LAST_OWNER'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateStaffRole($id: ID!, $role: StaffRole!) {\n  updateStaffRole(id: $id, role: $role) { id role status }\n}\n",
+                "variables": "{\n  \"id\": \"{{ownerId}}\",\n  \"role\": \"MANAGER\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nExpect `LAST_OWNER`. (Fails if an earlier run left another active OWNER: disable it first.)"
+          }
+        },
+        {
+          "name": "Failure: disable the last active OWNER",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is LAST_OWNER', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('LAST_OWNER'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation DisableStaff($id: ID!) {\n  disableStaff(id: $id) { id status }\n}\n",
+                "variables": "{\n  \"id\": \"{{ownerId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nExpect `LAST_OWNER`."
+          }
+        }
+      ]
     }
-  ]
+  ],
+  "auth": {
+    "type": "noauth"
+  }
 }

@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { IResolvers } from '@graphql-tools/utils';
 import { baseResolvers } from '../src/graphql/base.resolvers.js';
 import type { GraphQLContext, StaffPrincipal } from '../src/graphql/context.js';
+import { principal, testContext } from './helpers/context.js';
 import { UnguardedFieldError } from '../src/graphql/guards.js';
 import { buildSchema, loadTypeDefs } from '../src/graphql/schema.js';
-import { logger } from '../src/lib/logger.js';
 
 function schemaWith(sdl: string, resolvers: IResolvers = {}): GraphQLSchema {
   return buildSchema({
@@ -14,12 +14,13 @@ function schemaWith(sdl: string, resolvers: IResolvers = {}): GraphQLSchema {
   });
 }
 
-function ctx(staff: StaffPrincipal | null): GraphQLContext {
-  return { requestId: 'test-request', log: logger, staff };
-}
-
-async function run(schema: GraphQLSchema, source: string, staff: StaffPrincipal | null) {
-  return graphql({ schema, source, contextValue: ctx(staff) });
+async function run(
+  schema: GraphQLSchema,
+  source: string,
+  staff: StaffPrincipal | null,
+  authError: GraphQLContext['authError'] = null,
+) {
+  return graphql({ schema, source, contextValue: testContext(staff, authError) });
 }
 
 const codeOf = (r: Awaited<ReturnType<typeof run>>) => r.errors?.[0]?.extensions.code;
@@ -68,6 +69,7 @@ describe('@staff guard at runtime', () => {
     extend type Query {
       managerOnly: String @staff(roles: [MANAGER])
       ordersDesk: String @staff(roles: [ORDER_STAFF, MANAGER])
+      profile: String @staff(roles: [MANAGER], allowPendingPasswordChange: true)
       product: Product @public
     }
     `,
@@ -75,15 +77,17 @@ describe('@staff guard at runtime', () => {
       Query: {
         managerOnly: () => 'secret',
         ordersDesk: () => 'orders',
+        profile: () => 'me',
         product: () => ({ name: 'Tee', cost: 5000 }),
       },
     },
   );
 
-  const owner: StaffPrincipal = { id: 'o', role: 'OWNER' };
-  const manager: StaffPrincipal = { id: 'm', role: 'MANAGER' };
-  const orderStaff: StaffPrincipal = { id: 's', role: 'ORDER_STAFF' };
-  const printer: StaffPrincipal = { id: 'p', role: 'PRINT_OPERATOR' };
+  const owner = principal('OWNER');
+  const manager = principal('MANAGER');
+  const orderStaff = principal('ORDER_STAFF');
+  const printer = principal('PRINT_OPERATOR');
+  const pendingManager = principal('MANAGER', { mustChangePassword: true });
 
   it('UNAUTHENTICATED without a logged-in staff member, and no data', async () => {
     const r = await run(schema, '{ managerOnly }', null);
@@ -114,6 +118,40 @@ describe('@staff guard at runtime', () => {
 
     const staff = await run(schema, '{ product { name cost } }', manager);
     expect(staff.data).toEqual({ product: { name: 'Tee', cost: 5000 } });
+  });
+
+  it('TOKEN_EXPIRED when the access token has expired', async () => {
+    expect(codeOf(await run(schema, '{ managerOnly }', null, 'TOKEN_EXPIRED'))).toBe(
+      'TOKEN_EXPIRED',
+    );
+  });
+
+  it('UNAUTHENTICATED (not TOKEN_EXPIRED) for an invalid token', async () => {
+    expect(codeOf(await run(schema, '{ managerOnly }', null, 'INVALID_TOKEN'))).toBe(
+      'UNAUTHENTICATED',
+    );
+  });
+
+  it('PASSWORD_CHANGE_REQUIRED while a temporary password is pending', async () => {
+    expect(codeOf(await run(schema, '{ managerOnly }', pendingManager))).toBe(
+      'PASSWORD_CHANGE_REQUIRED',
+    );
+  });
+
+  it('allowPendingPasswordChange fields still work with a pending password', async () => {
+    expect((await run(schema, '{ profile }', pendingManager)).data).toEqual({ profile: 'me' });
+  });
+
+  it('a wrong role is FORBIDDEN even with a pending password', async () => {
+    expect(
+      codeOf(
+        await run(
+          schema,
+          '{ managerOnly }',
+          principal('PRINT_OPERATOR', { mustChangePassword: true }),
+        ),
+      ),
+    ).toBe('FORBIDDEN');
   });
 
   it('public fields work without login', async () => {

@@ -16,9 +16,13 @@ export function createYogaServer(schema: GraphQLSchema = buildSchema()) {
   return createYoga<ServerContext, GraphQLContext>({
     schema,
     graphqlEndpoint: '/graphql',
-    context: ({ res }) => {
-      const requestId: unknown = res?.locals.requestId;
-      return buildContext(typeof requestId === 'string' ? requestId : undefined);
+    context: ({ req, res }) => {
+      const requestId: unknown = res.locals.requestId;
+      return buildContext({
+        req,
+        res,
+        ...(typeof requestId === 'string' ? { requestId } : {}),
+      });
     },
     maskedErrors: { maskError },
     // Errors are logged by maskError through pino; Yoga's own logger stays off.

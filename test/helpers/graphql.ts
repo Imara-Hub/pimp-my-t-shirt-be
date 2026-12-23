@@ -3,18 +3,36 @@ import type { Express } from 'express';
 
 export interface GraphQLResponse<T = Record<string, unknown>> {
   status: number;
+  headers: Record<string, string | string[] | undefined>;
   body: { data?: T | null; errors?: { message: string; extensions?: Record<string, unknown> }[] };
+}
+
+export interface GqlOptions {
+  /** Access token for `Authorization: Bearer`. */
+  token?: string | null;
+  /** Raw refresh token, sent as the pmt_rt cookie. */
+  refreshToken?: string | null;
 }
 
 export async function gql<T = Record<string, unknown>>(
   app: Express,
   query: string,
   variables?: Record<string, unknown>,
+  options: GqlOptions = {},
 ): Promise<GraphQLResponse<T>> {
-  const res = await request(app)
+  let req = request(app)
     .post('/graphql')
     .set('Content-Type', 'application/json')
-    .set('Accept', 'application/json')
-    .send({ query, variables });
-  return { status: res.status, body: res.body as GraphQLResponse<T>['body'] };
+    .set('Accept', 'application/json');
+  if (options.token) req = req.set('Authorization', `Bearer ${options.token}`);
+  if (options.refreshToken) req = req.set('Cookie', `pmt_rt=${options.refreshToken}`);
+  const res = await req.send({ query, variables });
+  return {
+    status: res.status,
+    headers: res.headers,
+    body: res.body as GraphQLResponse<T>['body'],
+  };
 }
+
+export const errorCode = (res: GraphQLResponse<unknown>): unknown =>
+  res.body.errors?.[0]?.extensions?.code;

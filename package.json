@@ -23,6 +23,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:api": "tsx src/scripts/test-api.ts",
+    "seed:owner": "tsx --env-file=.env src/scripts/seed-owner.ts",
     "db:up": "docker compose up -d mongo",
     "db:down": "docker compose down"
   },
@@ -31,12 +32,16 @@
     "@graphql-tools/merge": "^10.0.11",
     "@graphql-tools/schema": "^11.0.11",
     "@graphql-tools/utils": "^13.2.4",
+    "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.7",
     "express": "^5.3.0",
     "graphql": "^17.1.0",
     "graphql-scalars": "^2.0.1",
     "graphql-yoga": "^6.2.0",
+    "jose": "^6.3.1",
     "mongoose": "^9.13.6",
     "pino": "^10.4.0",
+    "rate-limiter-flexible": "^11.9.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -45,6 +50,8 @@
     "@graphql-codegen/typescript": "^7.0.2",
     "@graphql-codegen/typescript-resolvers": "^7.0.1",
     "@parcel/watcher": "^2.6.0",
+    "@types/bcrypt": "^6.0.0",
+    "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/newman": "^5.3.6",
     "@types/node": "^26.6.12",

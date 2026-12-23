@@ -5,8 +5,14 @@ such as a cost price, to hide it from the public.
 """
 directive @public on FIELD_DEFINITION
 
-"Staff with one of these roles. OWNER is always allowed."
-directive @staff(roles: [StaffRole!]!) on FIELD_DEFINITION
+"""
+Staff with one of these roles. OWNER is always allowed. While a staff member still has to change a
+temporary password, only fields with allowPendingPasswordChange: true work for them.
+"""
+directive @staff(
+  roles: [StaffRole!]!
+  allowPendingPasswordChange: Boolean = false
+) on FIELD_DEFINITION
 
 scalar DateTime
 
@@ -25,6 +31,12 @@ enum HealthStatus {
 enum DbStatus {
   UP
   DOWN
+}
+
+"Cursor pagination info shared by every list (pass endCursor as `after` for the next page)."
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
 }
 
 type Health {

@@ -11,6 +11,9 @@ const config: CodegenConfig = {
         useIndexSignature: true,
         enumsAsTypes: true,
         scalars: { DateTime: 'Date' },
+        mappers: {
+          Staff: '../../modules/staff/model.js#StaffRecord',
+        },
       },
     },
   },

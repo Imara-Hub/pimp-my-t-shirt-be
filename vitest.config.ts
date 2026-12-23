@@ -18,6 +18,11 @@ export default defineConfig({
       LOG_LEVEL: 'silent',
       // Each test file connects to its own database on the in-memory replica set (see test/helpers/db.ts).
       MONGODB_URI: 'mongodb://127.0.0.1:1/unused_test',
+      JWT_ACCESS_SECRET: 'test-only-jwt-secret-0123456789abcdef',
+      BCRYPT_COST: '4',
+      // Tests talk plain HTTP; the production defaults (none + secure) are covered in cookies.test.ts.
+      COOKIE_SAMESITE: 'lax',
+      COOKIE_SECURE: 'false',
     },
     testTimeout: 30_000,
     hookTimeout: 120_000,

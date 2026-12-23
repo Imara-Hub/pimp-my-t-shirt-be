@@ -1,0 +1,41 @@
+"""
+A successful login, refresh or password change. The refresh token is never in the body: it is set as
+the httpOnly cookie `pmt_rt`, which the browser sends to /graphql automatically.
+"""
+type AuthPayload {
+  "Send as `Authorization: Bearer <accessToken>`."
+  accessToken: String!
+  accessTokenExpiresAt: DateTime!
+  staff: Staff!
+}
+
+input LoginInput {
+  email: String!
+  password: String!
+}
+
+input ChangePasswordInput {
+  currentPassword: String!
+  newPassword: String!
+}
+
+extend type Query {
+  "The logged-in staff member."
+  me: Staff!
+    @staff(roles: [OWNER, MANAGER, ORDER_STAFF, PRINT_OPERATOR], allowPendingPasswordChange: true)
+}
+
+type Mutation {
+  "Admin dashboard login. Rate-limited per email and per IP."
+  login(input: LoginInput!): AuthPayload! @public
+  """
+  New access token from the refresh cookie. Each refresh token works once; sending an old one again
+  ends the whole login (REFRESH_TOKEN_REUSED). Send one refresh at a time per browser.
+  """
+  refreshSession: AuthPayload! @public
+  "Ends the login of the refresh cookie and clears the cookie. Always returns true."
+  logout: Boolean! @public
+  "Ends every other session of this staff member."
+  changePassword(input: ChangePasswordInput!): AuthPayload!
+    @staff(roles: [OWNER, MANAGER, ORDER_STAFF, PRINT_OPERATOR], allowPendingPasswordChange: true)
+}

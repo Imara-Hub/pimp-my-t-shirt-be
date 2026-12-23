@@ -9,11 +9,27 @@ export class UnguardedFieldError extends Error {
   override name = 'UnguardedFieldError';
 }
 
-/** Throws unless the caller is logged-in staff with one of `roles`. OWNER always passes. */
-export function assertStaff(ctx: GraphQLContext, roles: readonly StaffRole[]): void {
-  if (!ctx.staff) throw new AppError(ErrorCode.UNAUTHENTICATED, 'Login required');
-  if (ctx.staff.role !== StaffRole.OWNER && !roles.includes(ctx.staff.role)) {
+export interface StaffRule {
+  roles: readonly StaffRole[];
+  allowPendingPasswordChange?: boolean;
+}
+
+/**
+ * Throws unless the caller is logged-in staff with one of `roles` (OWNER always passes), and has
+ * replaced their temporary password unless the field allows it.
+ */
+export function assertStaff(ctx: GraphQLContext, rule: StaffRule): void {
+  if (!ctx.staff) {
+    if (ctx.authError === 'TOKEN_EXPIRED') {
+      throw new AppError(ErrorCode.TOKEN_EXPIRED, 'Session expired, refresh it');
+    }
+    throw new AppError(ErrorCode.UNAUTHENTICATED, 'Login required');
+  }
+  if (ctx.staff.role !== StaffRole.OWNER && !rule.roles.includes(ctx.staff.role)) {
     throw new AppError(ErrorCode.FORBIDDEN, 'Your role cannot do this');
+  }
+  if (ctx.staff.mustChangePassword && !rule.allowPendingPasswordChange) {
+    throw new AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, 'Change your temporary password first');
   }
 }
 
@@ -37,7 +53,7 @@ export function applyGuards(schema: GraphQLSchema): GraphQLSchema {
       typeName: string,
     ) => {
       const isPublic = getDirective(schema, field, 'public')?.[0] !== undefined;
-      const staff = getDirective(schema, field, 'staff')?.[0] as { roles: StaffRole[] } | undefined;
+      const staff = getDirective(schema, field, 'staff')?.[0] as StaffRule | undefined;
       const where = `${typeName}.${fieldName}`;
 
       if (isPublic && staff) {
@@ -53,7 +69,7 @@ export function applyGuards(schema: GraphQLSchema): GraphQLSchema {
         problems.push(`${where} has @staff with no roles`);
         return field;
       }
-      return wrapWithStaffGuard(field, staff.roles);
+      return wrapWithStaffGuard(field, staff);
     },
   });
 
@@ -67,20 +83,20 @@ export function applyGuards(schema: GraphQLSchema): GraphQLSchema {
 
 function wrapWithStaffGuard(
   field: GraphQLFieldConfig<unknown, GraphQLContext>,
-  roles: readonly StaffRole[],
+  rule: StaffRule,
 ): GraphQLFieldConfig<unknown, GraphQLContext> {
   const resolve = field.resolve ?? defaultFieldResolver;
   const subscribe = field.subscribe;
   return {
     ...field,
     resolve: (source, args, ctx, info) => {
-      assertStaff(ctx, roles);
+      assertStaff(ctx, rule);
       return resolve(source, args, ctx, info);
     },
     ...(subscribe
       ? {
           subscribe: (source, args, ctx, info) => {
-            assertStaff(ctx, roles);
+            assertStaff(ctx, rule);
             return subscribe(source, args, ctx, info);
           },
         }

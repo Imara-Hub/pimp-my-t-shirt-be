@@ -8,6 +8,7 @@
  */
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
@@ -17,6 +18,13 @@ const ROOT = join(import.meta.dirname, '..', '..');
 const DB_NAME = 'pimp_api_test';
 const COLLECTION = join(ROOT, 'postman', 'pimp-my-t-shirt.postman_collection.json');
 const ENVIRONMENT = join(ROOT, 'postman', 'local.postman_environment.example.json');
+
+/** Test-only OWNER, created in the throwaway database. Not a real account anywhere. */
+const TEST_OWNER = {
+  email: 'owner@test-api.local',
+  name: 'Test API Owner',
+  password: 'Test-Api-Owner-Pass-1',
+};
 
 function log(message: string): void {
   process.stdout.write(`[test:api] ${message}\n`);
@@ -65,6 +73,22 @@ async function waitForHealth(
   throw new Error(`The server was not healthy within ${timeoutMs / 1000}s.`);
 }
 
+/** Seeds the throwaway database in this process, then disconnects before the server starts. */
+async function seed(uri: string): Promise<void> {
+  process.env.MONGODB_URI = uri;
+  process.env.JWT_ACCESS_SECRET ??= 'seed-only-secret-not-used-for-tokens-000';
+  process.env.BCRYPT_COST = '4';
+  process.env.LOG_LEVEL = 'warn';
+  process.env.NODE_ENV = 'test';
+  const { connectDb, disconnectDb } = await import('../config/db.js');
+  const { seedOwner } = await import('../modules/staff/seed.js');
+  const { ensureLockCollection } = await import('../lib/locks.js');
+  await connectDb(uri);
+  await ensureLockCollection();
+  await seedOwner(TEST_OWNER);
+  await disconnectDb();
+}
+
 function runNewman(baseUrl: string): Promise<boolean> {
   const collection = JSON.parse(readFileSync(COLLECTION, 'utf8')) as object;
   const environment = JSON.parse(readFileSync(ENVIRONMENT, 'utf8')) as object;
@@ -73,7 +97,11 @@ function runNewman(baseUrl: string): Promise<boolean> {
       {
         collection,
         environment,
-        envVar: [{ key: 'baseUrl', value: baseUrl }],
+        envVar: [
+          { key: 'baseUrl', value: baseUrl },
+          { key: 'ownerEmail', value: TEST_OWNER.email },
+          { key: 'ownerPassword', value: TEST_OWNER.password },
+        ],
         reporters: ['cli'],
       },
       (err, summary) => {
@@ -96,7 +124,8 @@ async function main(): Promise<number> {
   const uri = replSet.getUri(DB_NAME);
   assertSafeTarget(uri, DB_NAME);
 
-  // Seed data for later features is loaded here, before the server starts (Feature 2 onwards).
+  log('seeding the test OWNER');
+  await seed(uri);
 
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -109,6 +138,12 @@ async function main(): Promise<number> {
       PORT: String(port),
       MONGODB_URI: uri,
       LOG_LEVEL: 'warn',
+      // Fresh secret per run; production-like cookie settings (SameSite=None; Secure).
+      JWT_ACCESS_SECRET: randomBytes(48).toString('base64url'),
+      BCRYPT_COST: '4',
+      COOKIE_SAMESITE: 'none',
+      COOKIE_SECURE: 'true',
+      COOKIE_DOMAIN: '',
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   });

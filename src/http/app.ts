@@ -1,3 +1,4 @@
+import cookieParser from 'cookie-parser';
 import express, { type Express, type RequestHandler } from 'express';
 import type { GraphQLSchema } from 'graphql';
 import { createYogaServer } from '../graphql/yoga.js';
@@ -23,6 +24,9 @@ export function createApp(options: AppOptions = {}): Express {
   app.use('/webhooks', createWebhooksRouter(options.webhookHandlers));
 
   app.get('/health', healthHandler);
+
+  // Reads the refresh cookie for /graphql. Does not touch the body.
+  app.use(cookieParser());
 
   // Yoga parses its own request body.
   const yoga = createYogaServer(options.schema);

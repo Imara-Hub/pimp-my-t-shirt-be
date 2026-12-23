@@ -16,6 +16,7 @@ features are tracked in `PROGRESS.md`.
 yarn install          # also generates GraphQL resolver types
 cp .env.example .env  # your local settings; yarn dev reads .env (not committed)
 yarn db:up            # MongoDB 8 as a single-node replica set on localhost:27017
+yarn seed:owner       # once: creates the first OWNER from SEED_OWNER_* in .env
 yarn dev              # http://localhost:4000 (GraphQL at /graphql, GraphiQL in development)
 ```
 
@@ -65,6 +66,19 @@ test/         cross-cutting tests and test helpers
 postman/      Postman collection and example environment
 ```
 
+### Admin login
+
+- Only staff log in (customers never do). There is no sign-up: the first OWNER comes from
+  `yarn seed:owner`, and OWNER creates everyone else with `createStaff`. A new account gets a temporary
+  password, shown once, that must be changed at first login.
+- `login` returns a 15-minute access token (send it as `Authorization: Bearer ...`) and sets the
+  refresh token in the httpOnly cookie `pmt_rt` (Path=/graphql). `refreshSession` swaps it for a new
+  one. Each refresh token works once; sending a used one again ends that login
+  (`REFRESH_TOKEN_REUSED`), so the dashboard must send one refresh at a time.
+- Disabling a staff member, or changing or resetting a password, ends that person's sessions at once.
+  There is always at least one active OWNER (`LAST_OWNER`).
+- Login is limited to 5 failures per email and 20 per IP in 15 minutes (`TOO_MANY_REQUESTS`).
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or
@@ -85,7 +99,8 @@ postman/      Postman collection and example environment
 
 Import `postman/pimp-my-t-shirt.postman_collection.json`. Copy
 `postman/local.postman_environment.example.json`, import it and select it. It sets `baseUrl` to
-`http://localhost:4000`. The collection has one folder per feature, in build order. Every request has
+`http://localhost:4000`. Set `ownerEmail` and `ownerPassword` to your seeded OWNER (only in your
+Postman environment, never in the example file). The collection has one folder per feature, in build order. Every request has
 test scripts that check `data` and `errors`, not only the status code.
 
 `yarn test:api` runs the whole collection from the terminal. Each run starts a brand-new in-memory
