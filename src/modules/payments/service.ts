@@ -38,6 +38,7 @@ import {
 } from '../../shared/payments.js';
 import { recordAudit, type Actor } from '../audit/service.js';
 import { alertNewOrder, alertRefundDue, notifyBuyer } from '../notifications/service.js';
+import { mayReviveOrder } from '../orders/hooks.js';
 import { ORDER_ENTITY, OrderModel, type OrderRecord } from '../orders/model.js';
 import {
   buyerOrder,
@@ -110,7 +111,19 @@ const holdActive = (order: OrderRecord, now: Date) =>
  * recorded first, then the gateway is called outside any transaction; if the gateway refuses, the
  * attempt fails and the order is UNPAID again (the buyer retries).
  */
-export async function startPayment(order: OrderRecord, phone?: string): Promise<PaymentRecord> {
+export interface StartOptions {
+  /**
+   * Custom orders only: an EXPIRED order may still be paid; its stock is reserved again when the
+   * money arrives, or the money becomes REFUND_DUE (spec Feature 15).
+   */
+  allowExpired?: boolean;
+}
+
+export async function startPayment(
+  order: OrderRecord,
+  phone?: string,
+  options: StartOptions = {},
+): Promise<PaymentRecord> {
   const now = new Date();
   if (order.paymentMethod !== PaymentMethod.ONLINE) {
     throw new AppError(ErrorCode.BAD_REQUEST, 'This order is paid on delivery');
@@ -124,7 +137,10 @@ export async function startPayment(order: OrderRecord, phone?: string): Promise<
   if (order.paymentStatus !== PaymentStatus.UNPAID) {
     throw new AppError(ErrorCode.BAD_REQUEST, 'This order cannot be paid now');
   }
-  if (order.status === OrderStatus.EXPIRED || !holdActive(order, now)) {
+  const payableExpired =
+    options.allowExpired === true &&
+    (order.status === OrderStatus.EXPIRED || order.status === OrderStatus.PENDING);
+  if (!payableExpired && (order.status === OrderStatus.EXPIRED || !holdActive(order, now))) {
     throw new AppError(ErrorCode.ORDER_EXPIRED, 'The order expired. Place it again.');
   }
   const provider = getPayments();
@@ -143,7 +159,8 @@ export async function startPayment(order: OrderRecord, phone?: string): Promise<
             orderId: order._id,
             provider: provider.name,
             providerReference: null,
-            amount: order.total,
+            // The deposit of a custom order; the total otherwise.
+            amount: order.onlineAmount ?? order.total,
             currency: 'TZS',
             phone: payPhone,
             status: PaymentAttemptStatus.PENDING,
@@ -221,24 +238,33 @@ export async function retryOrderPayment(
   await paymentLimits.retriesByIp.hit(ipKey(meta.ip));
   const input = parseInput(RetryInput, rawInput);
   const order = await buyerOrder(input.publicCode, input.phone);
-  if (order.paymentStatus === PaymentStatus.PENDING) {
-    const active = await PaymentModel.findOne({
-      orderId: order._id,
-      status: PaymentAttemptStatus.PENDING,
-    }).lean<PaymentRecord>();
-    if (active) {
-      const age = (Date.now() - active.createdAt.getTime()) / 1000;
-      if (age < PAYMENT_PROMPT_TIMEOUT_SECONDS) {
-        throw new AppError(ErrorCode.PAYMENT_IN_PROGRESS, 'A payment is in progress');
-      }
-      const outcome = await checkAttempt(active);
-      if (outcome === 'SUCCEEDED') return await reloadOrder(order._id);
-      if (outcome === 'STILL_PENDING') await failAttempt(active, 'SUPERSEDED');
-    }
-  }
+  if (await clearStalePrompt(order)) return await reloadOrder(order._id);
   const fresh = await reloadOrder(order._id);
   await startPayment(fresh, input.paymentPhone ?? undefined);
   return await reloadOrder(order._id);
+}
+
+/**
+ * Before a new prompt: a prompt still waiting is PAYMENT_IN_PROGRESS, unless it has gone unanswered
+ * for PAYMENT_PROMPT_TIMEOUT_SECONDS: then the gateway is asked once more, and if it still has no
+ * answer the old attempt is given up (a late success on it is still honoured). True when that
+ * check found the order paid (no new prompt is needed).
+ */
+export async function clearStalePrompt(order: OrderRecord): Promise<boolean> {
+  if (order.paymentStatus !== PaymentStatus.PENDING) return false;
+  const active = await PaymentModel.findOne({
+    orderId: order._id,
+    status: PaymentAttemptStatus.PENDING,
+  }).lean<PaymentRecord>();
+  if (!active) return false;
+  const age = (Date.now() - active.createdAt.getTime()) / 1000;
+  if (age < PAYMENT_PROMPT_TIMEOUT_SECONDS) {
+    throw new AppError(ErrorCode.PAYMENT_IN_PROGRESS, 'A payment is in progress');
+  }
+  const outcome = await checkAttempt(active);
+  if (outcome === 'SUCCEEDED' || outcome === 'SUCCEEDED_LATE') return true;
+  if (outcome === 'STILL_PENDING') await failAttempt(active, 'SUPERSEDED');
+  return false;
 }
 
 // --- settling from the gateway ------------------------------------------------------------------
@@ -420,17 +446,23 @@ async function paySucceeded(
   // Paid twice (another attempt already paid the order): this money goes back.
   if (order.paymentStatus === PaymentStatus.PAID) return refundDue('ALREADY_PAID');
 
-  const paid = { amountPaid: order.amountPaid + payment.amount, paidAt: now };
+  // A deposit leaves the balance for the handover: PARTIALLY_PAID.
+  const amountPaid = order.amountPaid + payment.amount;
+  const fully = amountPaid >= order.total;
+  const paidStatus = fully ? PaymentStatus.PAID : PaymentStatus.PARTIALLY_PAID;
+  const paid = { amountPaid, paidAt: fully ? now : null };
   if (order.status === OrderStatus.PENDING) {
     await confirmReservation(order.reservationId, session);
-    await movePaymentStatus(order._id, PaymentStatus.PAID, session, paid);
+    await movePaymentStatus(order._id, paidStatus, session, paid);
     const confirmed = await moveOrder(order._id, OrderStatus.CONFIRMED, SYSTEM, session, {
       confirmedAt: now,
     });
     await paidNotices(confirmed, payment.amount, session);
     return 'SUCCEEDED';
   }
-  if (order.status === OrderStatus.EXPIRED && reserveAgain) {
+  const revive =
+    order.status === OrderStatus.EXPIRED && reserveAgain && (await mayReviveOrder(order, session));
+  if (revive) {
     // The only way out of EXPIRED (spec 6): the stock is still there.
     const reservation = await reserveStock(
       {
@@ -440,7 +472,7 @@ async function paySucceeded(
       session,
     );
     await confirmReservation(reservation._id, session);
-    await movePaymentStatus(order._id, PaymentStatus.PAID, session, paid);
+    await movePaymentStatus(order._id, paidStatus, session, paid);
     await moveOrder(order._id, OrderStatus.CONFIRMED, SYSTEM, session, {
       confirmedAt: now,
       reservationId: reservation._id,
@@ -453,7 +485,9 @@ async function paySucceeded(
     );
     return 'SUCCEEDED_LATE';
   }
-  return refundDue(order.status === OrderStatus.EXPIRED ? 'EXPIRED_NO_STOCK' : 'ORDER_CLOSED');
+  // Expired and its stock is gone (reserveAgain false), or it may not come back (e.g. re-quoted).
+  const expiredNoStock = order.status === OrderStatus.EXPIRED && !reserveAgain;
+  return refundDue(expiredNoStock ? 'EXPIRED_NO_STOCK' : 'ORDER_CLOSED');
 }
 
 /** Paid online: the buyer's receipt (which also says the order is confirmed) and the staff alert. */

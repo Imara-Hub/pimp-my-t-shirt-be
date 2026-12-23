@@ -17,6 +17,8 @@ export interface BuyerData {
   courierName?: string | null;
   trackingReference?: string | null;
   pickupAddress?: string | null;
+  /** Custom quote: the day it expires (shop time zone). */
+  quoteExpires?: string | null;
 }
 
 /** Whole TZS with thousands separators: 25,000 (never decimals; rule 1). */
@@ -73,6 +75,16 @@ const buyer: Record<BuyerTemplate, Record<Language, (d: BuyerData, code: string)
       text: `${d.shopName}: Order ${c} has been cancelled. If you paid, we will refund you.`,
     }),
   },
+  CUSTOM_QUOTED: {
+    sw: (d, c) => ({
+      subject: `Bei ya oda maalum ${c} iko tayari`,
+      text: `${d.shopName}: Bei ya oda yako maalum ${c} ni ${tzs(d.total)}. Angalia picha ya mfano na ukubali kabla ya ${d.quoteExpires ?? ''}.`,
+    }),
+    en: (d, c) => ({
+      subject: `Quote for custom order ${c} is ready`,
+      text: `${d.shopName}: Your custom order ${c} costs ${tzs(d.total)}. Check the preview and approve it before ${d.quoteExpires ?? ''}.`,
+    }),
+  },
   REFUNDED: {
     sw: (d, c) => ({
       subject: `Pesa ya oda ${c} imerudishwa`,
@@ -122,6 +134,16 @@ const staff: Record<StaffTemplate, (d: StaffData) => { sw: Rendered; en: Rendere
     en: {
       subject: `Refund due: ${d.orderNumber}`,
       text: `Order ${d.orderNumber}: ${tzs(d.amount ?? 0)} must be refunded (${d.why}).`,
+    },
+  }),
+  CUSTOM_SUBMITTED: (d) => ({
+    sw: {
+      subject: `Oda maalum mpya ${d.orderNumber}`,
+      text: `Oda maalum ${d.orderNumber} inasubiri bei.`,
+    },
+    en: {
+      subject: `New custom order ${d.orderNumber}`,
+      text: `Custom order ${d.orderNumber} is waiting for a quote.`,
     },
   }),
   LOW_STOCK: (d) => ({

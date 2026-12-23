@@ -129,6 +129,20 @@ export const ErrorCode = {
   LIVE_ALREADY_RUNNING: 'LIVE_ALREADY_RUNNING',
   /** The session cannot start like this (details: why). */
   LIVE_NOT_READY: 'LIVE_NOT_READY',
+
+  // Feature 15: custom DTF orders
+  /** The quote's approval time ran out: staff send a new quote. */
+  QUOTE_EXPIRED: 'QUOTE_EXPIRED',
+  /** The buyer approved an older quote version: show the new one (details: version). */
+  QUOTE_CHANGED: 'QUOTE_CHANGED',
+  /** Money was paid for this quote: it cannot be changed any more (cancel instead). */
+  QUOTE_LOCKED: 'QUOTE_LOCKED',
+  /** Printing needs the approval and the deposit first. */
+  DEPOSIT_NOT_PAID: 'DEPOSIT_NOT_PAID',
+  /** A custom order is packed only after it is printed. */
+  NOT_PRINTED: 'NOT_PRINTED',
+  /** The chosen shirt (size or colour) is not for sale (details: sizes). */
+  SHIRT_UNAVAILABLE: 'SHIRT_UNAVAILABLE',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

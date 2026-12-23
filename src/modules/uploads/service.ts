@@ -412,22 +412,75 @@ export async function completeDesignUpload(
   return processUpload(id);
 }
 
-/** Staff: a 5-minute link to open a customer design. The only way to read one. */
+/** Staff: a 5-minute link to open a customer design or a custom-order preview. */
 export async function designDownloadUrl(uploadId: unknown): Promise<SignedDownload> {
+  return privateDownloadUrl(uploadId, [
+    UploadPurpose.CUSTOMER_DESIGN,
+    UploadPurpose.CUSTOM_PREVIEW,
+  ]);
+}
+
+/**
+ * A short-lived signed link to a READY private file of one of `purposes`; NOT_FOUND otherwise. The
+ * only way to read a private file (callers decide who may: staff, or the buyer for their preview).
+ */
+export async function privateDownloadUrl(
+  uploadId: unknown,
+  purposes: readonly UploadPurpose[],
+  expiresInSeconds = DESIGN_LINK_SECONDS,
+): Promise<SignedDownload> {
   const id = toObjectId(uploadId, 'uploadId');
   const upload = await UploadModel.findById(id).lean<UploadRecord>();
-  if (
-    !upload ||
-    upload.purpose !== UploadPurpose.CUSTOMER_DESIGN ||
-    upload.status !== UploadStatus.READY
-  ) {
+  if (!upload || !purposes.includes(upload.purpose) || upload.status !== UploadStatus.READY) {
     throw uploadNotFound();
   }
   return getStorage().presignDownload({
     key: upload.storageKey,
-    expiresInSeconds: DESIGN_LINK_SECONDS,
+    expiresInSeconds,
     downloadName: upload.fileName,
   });
+}
+
+/** Staff (OWNER, MANAGER): an upload link for a custom-order preview (private bucket). */
+export async function requestPreviewUpload(
+  actor: StaffActor,
+  rawInput: unknown,
+): Promise<UploadTarget> {
+  const input = parseInput(RequestDesignUploadInput, rawInput);
+  const rule = UPLOAD_RULES.CUSTOM_PREVIEW;
+  checkDeclared(rule, input.contentType, input.size);
+  await uploadLimits.imageRequestsByStaff.hit(actor.staffId);
+  const { upload, target } = await createUpload({
+    purpose: UploadPurpose.CUSTOM_PREVIEW,
+    fileName: input.fileName,
+    declaredType: input.contentType,
+    declaredSize: input.size,
+    createdBy: new Types.ObjectId(actor.staffId),
+    uploadKeyHash: null,
+  });
+  return { ...target, uploadId: upload._id.toHexString(), maxBytes: rule.maxBytes };
+}
+
+/** Staff: checks the preview's real type (PNG, JPEG, WebP or PDF). */
+export async function completePreviewUpload(rawId: unknown): Promise<UploadRecord> {
+  const id = toObjectId(rawId, 'uploadId');
+  const upload = await UploadModel.findById(id).lean<UploadRecord>();
+  if (!upload || upload.purpose !== UploadPurpose.CUSTOM_PREVIEW) throw uploadNotFound();
+  return processUpload(id);
+}
+
+/** The buyer's proof that a design upload is theirs (checked when attaching it to a custom order). */
+export async function checkUploadKey(rawId: unknown, uploadKey: unknown): Promise<void> {
+  const id = toObjectId(rawId, 'designUploadId');
+  const upload = await UploadModel.findById(id).lean<UploadRecord>();
+  if (
+    !upload ||
+    upload.purpose !== UploadPurpose.CUSTOMER_DESIGN ||
+    typeof uploadKey !== 'string' ||
+    !keyMatches(upload, uploadKey)
+  ) {
+    throw uploadNotFound();
+  }
 }
 
 export interface AttachTarget {

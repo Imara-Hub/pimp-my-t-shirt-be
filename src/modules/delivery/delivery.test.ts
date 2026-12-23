@@ -60,9 +60,14 @@ describe('done when: the fee always comes from the server', () => {
   });
 
   it('no GraphQL input anywhere has a fee or delivery amount the server would trust', () => {
-    // Only zone management (staff) sets fees; no other input has a fee-like field.
+    // Only staff set fees: zone management, and the design fee of a custom quote (its delivery fee
+    // still comes from the zone). No other input has a fee-like field.
     const schema = buildSchema();
-    const staffZoneInputs = new Set(['CreateDeliveryZoneInput', 'UpdateDeliveryZoneInput']);
+    const staffZoneInputs = new Set([
+      'CreateDeliveryZoneInput',
+      'UpdateDeliveryZoneInput',
+      'QuoteCustomOrderInput',
+    ]);
     const offenders: string[] = [];
     for (const type of Object.values(schema.getTypeMap())) {
       if (!isInputObjectType(type) || staffZoneInputs.has(type.name)) continue;

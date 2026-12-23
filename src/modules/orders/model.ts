@@ -135,7 +135,17 @@ export interface OrderRecord {
   /** Feature 16. */
   discount: number;
   deliveryFee: number;
+  /** Custom orders: the design fee, once per order (0 otherwise). */
+  designFee: number;
+  /** subtotal - discount + deliveryFee + designFee. */
   total: number;
+  /** Custom orders (Feature 15): the custom order this order prints; null otherwise. */
+  customOrderId: Types.ObjectId | null;
+  /**
+   * What an online payment asks for, when it is not the total: the deposit of a custom order (the
+   * balance is collected at delivery or pickup). Null means the total.
+   */
+  onlineAmount: number | null;
   amountPaid: number;
   reservationId: Types.ObjectId;
   /** Pay on delivery only. */
@@ -237,7 +247,10 @@ const orderSchema = new Schema<OrderRecord>(
     subtotal: { type: Number, required: true, min: 0 },
     discount: { type: Number, required: true, min: 0 },
     deliveryFee: { type: Number, required: true, min: 0 },
+    designFee: { type: Number, required: true, default: 0, min: 0 },
     total: { type: Number, required: true, min: 0 },
+    customOrderId: { type: Schema.Types.ObjectId, default: null },
+    onlineAmount: { type: Number, default: null, min: 1 },
     amountPaid: { type: Number, required: true, min: 0 },
     reservationId: { type: Schema.Types.ObjectId, required: true, unique: true },
     phoneConfirmationId: { type: Schema.Types.ObjectId, default: null },
@@ -340,6 +353,11 @@ orderSchema.index(
 orderSchema.index({ 'customer.phone': 1, _id: -1 });
 // A customer's order history, newest first.
 orderSchema.index({ customerId: 1, createdAt: -1, _id: -1 });
+
+orderSchema.index(
+  { customOrderId: 1 },
+  { partialFilterExpression: { customOrderId: { $type: 'objectId' } } },
+);
 
 export const OrderModel = mongoose.model<OrderRecord>('Order', orderSchema, 'orders');
 export const ORDER_ENTITY = 'Order';

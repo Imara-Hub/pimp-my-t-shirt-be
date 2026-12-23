@@ -434,6 +434,22 @@ describe('late payment (after the hold ran out)', () => {
     ]);
   });
 
+  it('a success reported after a failure, once the stock is gone: REFUND_DUE, not an error', async () => {
+    const { order, variant, zoneId } = await onlineOrder(1, 1);
+    expect((await postWebhook(await answer(order._id, 'FAILED'))).body.outcome).toBe('FAILED');
+    await expire(order);
+    await placeFor(variant, 1, zoneId); // the last shirt is sold meanwhile
+    // The gateway now says the same transaction was paid after all.
+    const res = await postWebhook(await answer(order._id, 'SUCCEEDED'));
+    expect(res.status).toBe(200);
+    expect(res.body.outcome).toBe('REFUND_DUE');
+    expect(await reload(order._id)).toMatchObject({
+      status: OrderStatus.EXPIRED,
+      paymentStatus: PaymentStatus.REFUND_DUE,
+      amountPaid: 30_000,
+    });
+  });
+
   it('a late failure after expiry just leaves the order expired and unpaid', async () => {
     const { order } = await onlineOrder();
     await expire(order);

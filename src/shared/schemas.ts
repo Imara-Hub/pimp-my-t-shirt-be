@@ -24,6 +24,19 @@ export const zLocalizedText = (maxLength = 200) =>
     en: z.string().trim().min(1).max(maxLength),
   });
 
+/** Required plain text, trimmed, at most `max` characters. */
+export const zText = (max: number) => z.string().trim().min(1).max(max);
+
+/** A delivery address (the area is required; the rest helps the courier). */
+export const zAddress = z
+  .object({
+    area: z.string().trim().min(2).max(120),
+    street: zText(200).nullish(),
+    landmark: zText(200).nullish(),
+    notes: zText(300).nullish(),
+  })
+  .strict();
+
 /** Whole Tanzanian shillings (rule 1): an integer, never negative, never a float. */
 export const zMoneyTzs = z.number().int().min(0).max(1_000_000_000);
 

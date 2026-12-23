@@ -44,8 +44,9 @@ export type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
 
 /** The order's payment status (rule 9). PENDING: a mobile-money prompt is waiting for the buyer. */
 export const PAYMENT_STATUS_TRANSITIONS: TransitionTable<PaymentStatus> = {
-  UNPAID: ['PENDING', 'PARTIALLY_PAID', 'PAID'],
-  PENDING: ['UNPAID', 'PAID', 'REFUND_DUE'],
+  // REFUND_DUE: money arrived (e.g. a late success on a failed attempt) that the order cannot take.
+  UNPAID: ['PENDING', 'PARTIALLY_PAID', 'PAID', 'REFUND_DUE'],
+  PENDING: ['UNPAID', 'PARTIALLY_PAID', 'PAID', 'REFUND_DUE'],
   PARTIALLY_PAID: ['PAID', 'REFUND_DUE'],
   PAID: ['REFUND_DUE'],
   REFUND_DUE: ['REFUNDED'],

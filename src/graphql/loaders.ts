@@ -15,6 +15,8 @@ import { LiveProductModel, type LiveProductRecord } from '../modules/live/model.
 import { OutboxModel, type OutboxRecord } from '../modules/notifications/model.js';
 import { PaymentModel, type PaymentRecord } from '../modules/payments/model.js';
 import { StaffModel, type StaffRecord } from '../modules/staff/model.js';
+import { CustomOrderModel, type CustomOrderRecord } from '../modules/custom-orders/model.js';
+import { OrderModel, type OrderRecord } from '../modules/orders/model.js';
 
 /** A loader that fetches documents by id in one query and answers null for missing ones. */
 function byIdLoader<T extends { _id: Types.ObjectId }>(
@@ -51,6 +53,10 @@ export function createLoaders() {
     ),
     productById: byIdLoader((ids) =>
       ProductModel.find({ _id: { $in: ids } }).lean<ProductRecord[]>(),
+    ),
+    orderById: byIdLoader((ids) => OrderModel.find({ _id: { $in: ids } }).lean<OrderRecord[]>()),
+    customOrderById: byIdLoader((ids) =>
+      CustomOrderModel.find({ _id: { $in: ids } }).lean<CustomOrderRecord[]>(),
     ),
     /** Every variant (active or not) of each product. */
     variantsByProductId: new DataLoader<string, VariantRecord[]>(async (productIds) => {

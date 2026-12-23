@@ -22,7 +22,7 @@ import {
   type StaffOrderStatus,
 } from '../../shared/orders.js';
 import { BuyerTemplate } from '../../shared/notifications.js';
-import { zObjectId, zPageArgs } from '../../shared/schemas.js';
+import { zObjectId, zPageArgs, zText } from '../../shared/schemas.js';
 import { ReleaseReason, ReservationStatus } from '../../shared/stock.js';
 import { auditSnapshot, recordAudit, type Actor } from '../audit/service.js';
 import { alertRefundDue, notifyBuyer } from '../notifications/service.js';
@@ -32,8 +32,6 @@ import { ORDER_ENTITY, OrderModel, type OrderRecord } from './model.js';
 import { moveOrder, movePaymentStatus } from './service.js';
 
 type StaffActor = Extract<Actor, { type: 'STAFF' }>;
-
-const zText = (max: number) => z.string().trim().min(1).max(max);
 
 // --- reading ------------------------------------------------------------------------------------
 
@@ -377,6 +375,10 @@ export async function restockReturnedOrder(
     const order = await orderIn(id, session);
     if (order.status !== OrderStatus.RETURNED) {
       throw new AppError(ErrorCode.BAD_REQUEST, 'Only a returned order can be restocked');
+    }
+    // Printed shirts never go back to sellable stock (spec section 6).
+    if (order.customOrderId) {
+      throw new AppError(ErrorCode.BAD_REQUEST, 'Printed custom shirts cannot be restocked');
     }
     const ordered = new Map<string, number>();
     for (const l of order.lines)
