@@ -9,6 +9,7 @@ import {
 import { slugsOfProducts } from '../modules/catalogue/service.js';
 import type { ShopSettingsRecord } from '../modules/settings/model.js';
 import { getSettings } from '../modules/settings/service.js';
+import { OutboxModel, type OutboxRecord } from '../modules/notifications/model.js';
 import { PaymentModel, type PaymentRecord } from '../modules/payments/model.js';
 import { StaffModel, type StaffRecord } from '../modules/staff/model.js';
 
@@ -21,6 +22,18 @@ function byIdLoader<T extends { _id: Types.ObjectId }>(
     const byId = new Map(rows.map((r) => [r._id.toString(), r]));
     return ids.map((id) => byId.get(id) ?? null);
   });
+}
+
+/** Rows grouped under each key, in the keys' order (rows keep their order); [] for a key with none. */
+function groupedBy<T>(keys: readonly string[], rows: T[], keyOf: (row: T) => string): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return keys.map((key) => groups.get(key) ?? []);
 }
 
 /**
@@ -38,12 +51,7 @@ export function createLoaders() {
       const rows = await VariantModel.find({
         productId: { $in: productIds.map((id) => new Types.ObjectId(id)) },
       }).lean<VariantRecord[]>();
-      const byProduct = new Map<string, VariantRecord[]>();
-      for (const row of rows) {
-        const key = row.productId.toString();
-        byProduct.set(key, [...(byProduct.get(key) ?? []), row]);
-      }
-      return productIds.map((id) => byProduct.get(id) ?? []);
+      return groupedBy(productIds, rows, (r) => r.productId.toString());
     }),
     /** Every payment attempt of each order, newest first. */
     paymentsByOrderId: new DataLoader<string, PaymentRecord[]>(async (orderIds) => {
@@ -52,12 +60,14 @@ export function createLoaders() {
       })
         .sort({ createdAt: -1, _id: -1 })
         .lean<PaymentRecord[]>();
-      const byOrder = new Map<string, PaymentRecord[]>();
-      for (const row of rows) {
-        const key = row.orderId.toString();
-        byOrder.set(key, [...(byOrder.get(key) ?? []), row]);
-      }
-      return orderIds.map((id) => byOrder.get(id) ?? []);
+      return groupedBy(orderIds, rows, (r) => r.orderId.toString());
+    }),
+    /** Every outbox message about each order, oldest first. */
+    notificationsByOrderId: new DataLoader<string, OutboxRecord[]>(async (orderIds) => {
+      const rows = await OutboxModel.find({ entityType: 'order', entityId: { $in: [...orderIds] } })
+        .sort({ _id: 1 })
+        .lean<OutboxRecord[]>();
+      return groupedBy(orderIds, rows, (r) => r.entityId);
     }),
     /** Every slug (current and old) of each product, newest first. */
     slugsByProductId: new DataLoader<string, string[]>((ids) => slugsOfProducts(ids)),

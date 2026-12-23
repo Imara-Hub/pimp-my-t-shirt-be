@@ -1,0 +1,19 @@
+# Development and test only: this file is not loaded when NODE_ENV=production.
+
+"Development only: an email the console provider would have sent."
+type DevEmail {
+  to: String!
+  subject: String!
+  text: String!
+  sentAt: DateTime!
+}
+
+extend type Query {
+  "Development only: emails sent to this address, newest first (console email provider)."
+  devEmailInbox(to: String!): [DevEmail!]! @public
+}
+
+extend type Mutation {
+  "Development only: runs the notification sender job now. Returns how many were sent."
+  devSendNotifications: Int! @public
+}

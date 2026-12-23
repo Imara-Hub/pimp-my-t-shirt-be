@@ -30,6 +30,7 @@ import {
   PUBLIC_CODE_LENGTH,
   TRACKING_REQUESTS_PER_IP,
 } from '../../shared/orders.js';
+import { BuyerTemplate } from '../../shared/notifications.js';
 import { zEmail } from '../../shared/schemas.js';
 import { CartModel } from '../cart/model.js';
 import { quoteCartRecord, requireCart, type CartQuote } from '../cart/service.js';
@@ -43,6 +44,7 @@ import {
   sendPhoneCode,
 } from '../customers/confirmation.js';
 import { recordCustomerFromOrder } from '../customers/service.js';
+import { alertNewOrder, notifyBuyer } from '../notifications/service.js';
 import { getSettings } from '../settings/service.js';
 import type { ReservationRecord } from '../stock/model.js';
 import { confirmReservation, onHoldExpired, reserveStock } from '../stock/service.js';
@@ -472,7 +474,12 @@ export async function confirmOrderPhone(
       throw new AppError(ErrorCode.ORDER_EXPIRED, 'This order expired before it was confirmed');
     }
     await confirmReservation(order.reservationId, session);
-    return moveOrder(order._id, OrderStatus.CONFIRMED, BUYER, session, { confirmedAt: new Date() });
+    const confirmed = await moveOrder(order._id, OrderStatus.CONFIRMED, BUYER, session, {
+      confirmedAt: new Date(),
+    });
+    await notifyBuyer(confirmed, BuyerTemplate.ORDER_CONFIRMED, 'confirmed', session);
+    await alertNewOrder(confirmed, session);
+    return confirmed;
   });
 }
 

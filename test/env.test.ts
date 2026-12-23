@@ -41,6 +41,7 @@ describe('env validation', () => {
       OTP_SECRET: valid.OTP_SECRET,
       SMS_DRIVER: 'console',
       PAYMENT_DRIVER: 'mock',
+      EMAIL_DRIVER: 'console',
       MOCK_PAYMENT_WEBHOOK_SECRET: valid.MOCK_PAYMENT_WEBHOOK_SECRET,
     });
   });
@@ -79,6 +80,7 @@ describe('env validation', () => {
     ['missing OTP_SECRET', { ...valid, OTP_SECRET: undefined }],
     ['OTP_SECRET shorter than 32 characters', { ...valid, OTP_SECRET: 'short' }],
     ['console SMS in production', { ...valid, NODE_ENV: 'production' }],
+    ['console email in production', { ...valid, NODE_ENV: 'production' }],
     [
       'the mock payment gateway in production',
       { ...valid, NODE_ENV: 'production', SMS_DRIVER: 'console' },
