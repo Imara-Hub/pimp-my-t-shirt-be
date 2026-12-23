@@ -59,6 +59,7 @@ const config: CodegenConfig = {
           OrderRefund: '../../modules/orders/model.js#OrderRefundRecord',
           OrderRestock: '../../modules/orders/model.js#OrderRestockRecord',
           CustomOrder: '../../modules/custom-orders/model.js#CustomOrderRecord',
+          DiscountCode: '../../modules/discounts/model.js#DiscountCodeRecord',
           PublicCustomOrder: '../../modules/custom-orders/model.js#CustomOrderRecord',
           CustomQuote: '../../modules/custom-orders/model.js#CustomQuoteRecord',
           CustomApproval: '../../modules/custom-orders/model.js#CustomApprovalRecord',

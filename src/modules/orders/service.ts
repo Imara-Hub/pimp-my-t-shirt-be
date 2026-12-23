@@ -44,6 +44,7 @@ import {
   sendPhoneCode,
 } from '../customers/confirmation.js';
 import { recordCustomerFromOrder } from '../customers/service.js';
+import { takeDiscountUse } from '../discounts/service.js';
 import { takeLiveUnits } from '../live/service.js';
 import { alertNewOrder, notifyBuyer } from '../notifications/service.js';
 import { getSettings } from '../settings/service.js';
@@ -259,6 +260,10 @@ async function createOrder(
       session,
     );
   }
+  // The code's use is counted in this transaction, like the stock (Feature 16).
+  if (quote.appliedDiscount) {
+    await takeDiscountUse(quote.appliedDiscount.id, input.customer.phone, session);
+  }
   const customer = await recordCustomerFromOrder(
     {
       phone: input.customer.phone,
@@ -319,6 +324,9 @@ async function createOrder(
       pickupAddress: delivery.method === DeliveryMethod.PICKUP ? settings.pickupAddress : null,
     },
     subtotal: quote.subtotal,
+    discount: quote.discount,
+    discountCode: quote.appliedDiscount?.code ?? null,
+    discountId: quote.appliedDiscount?.id ?? null,
     deliveryFee: delivery.fee,
     total: quote.total,
     reservationId: reservation._id,
@@ -356,7 +364,12 @@ export type NewOrderFields = Pick<
   | 'phoneConfirmationId'
   | 'holdExpiresAt'
 > &
-  Partial<Pick<OrderRecord, 'designFee' | 'customOrderId' | 'onlineAmount' | 'discount'>> & {
+  Partial<
+    Pick<
+      OrderRecord,
+      'designFee' | 'customOrderId' | 'onlineAmount' | 'discount' | 'discountCode' | 'discountId'
+    >
+  > & {
     at: Date;
   };
 
@@ -378,6 +391,8 @@ export async function newOrderRecord(
     refundDueAt: null,
     paidAt: null,
     discount: 0,
+    discountCode: null,
+    discountId: null,
     designFee: 0,
     customOrderId: null,
     onlineAmount: null,

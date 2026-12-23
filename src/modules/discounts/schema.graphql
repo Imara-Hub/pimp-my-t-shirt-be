@@ -1,0 +1,103 @@
+enum DiscountType {
+  "A whole percent (1-100) of the items, rounded down."
+  PERCENT
+  "A fixed amount in TZS, never more than the items."
+  FIXED
+}
+
+"Why a discount code cannot be used now. The frontend translates these."
+enum DiscountRefusal {
+  NOT_FOUND
+  INACTIVE
+  NOT_STARTED
+  ENDED
+  USED_UP
+  BELOW_MINIMUM
+  "Every item is at a live price and the session does not allow discounts."
+  NOT_FOR_LIVE
+}
+
+"A discount code (staff only)."
+type DiscountCode {
+  id: ID!
+  "Upper case; buyers may type it in any case."
+  code: String!
+  description: String
+  type: DiscountType!
+  "Whole percent or whole TZS."
+  value: Int!
+  startsAt: DateTime
+  endsAt: DateTime
+  "The items must come to at least this (TZS); 0 = no minimum."
+  minOrderAmount: Int!
+  "Null = no limit."
+  maxUses: Int
+  "Null = no limit."
+  maxUsesPerPhone: Int
+  "Orders using it now; expired and cancelled orders give their use back."
+  uses: Int!
+  active: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type DiscountCodeEdge {
+  cursor: String!
+  node: DiscountCode!
+}
+
+type DiscountCodeConnection {
+  edges: [DiscountCodeEdge!]!
+  pageInfo: PageInfo!
+}
+
+input CreateDiscountInput {
+  "3-30 letters, digits or dashes; stored upper case; unique."
+  code: String!
+  description: String
+  type: DiscountType!
+  value: Int!
+  startsAt: DateTime
+  endsAt: DateTime
+  minOrderAmount: Int
+  maxUses: Int
+  maxUsesPerPhone: Int
+  "Default true."
+  active: Boolean
+}
+
+"The code itself cannot change. Orders already placed keep their discount."
+input UpdateDiscountInput {
+  description: String
+  type: DiscountType
+  value: Int
+  startsAt: DateTime
+  endsAt: DateTime
+  minOrderAmount: Int
+  maxUses: Int
+  maxUsesPerPhone: Int
+  active: Boolean
+}
+
+extend type Query {
+  "Newest first."
+  discountCodes(first: Int = 20, after: String, active: Boolean): DiscountCodeConnection!
+    @staff(roles: [MANAGER])
+  discountCode(id: ID!): DiscountCode! @staff(roles: [MANAGER])
+}
+
+extend type Mutation {
+  createDiscountCode(input: CreateDiscountInput!): DiscountCode! @staff(roles: [MANAGER])
+  updateDiscountCode(id: ID!, input: UpdateDiscountInput!): DiscountCode! @staff(roles: [MANAGER])
+  "Puts a discount code on the cart (null takes it off). DISCOUNT_UNAVAILABLE (details.reason) if it cannot be used on this cart."
+  setCartDiscount(token: String!, code: String): CartQuote! @public
+}
+
+extend type Order {
+  "The discount code used (snapshot)."
+  discountCode: String
+}
+
+extend type PublicOrder {
+  discountCode: String
+}

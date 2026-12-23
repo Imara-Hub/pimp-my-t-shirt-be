@@ -15,6 +15,8 @@ export interface LiveSessionRecord {
   endsAt: Date | null;
   /** Off: buyers at the live price must pay online. */
   payOnDeliveryEnabled: boolean;
+  /** Discount codes may lower its live prices (Feature 16). Off by default. */
+  discountsAllowed: boolean;
   /** Times the link was opened. */
   visits: number;
   /**
@@ -37,6 +39,7 @@ const sessionSchema = new Schema<LiveSessionRecord>(
     startsAt: { type: Date, default: null },
     endsAt: { type: Date, default: null },
     payOnDeliveryEnabled: { type: Boolean, required: true, default: true },
+    discountsAllowed: { type: Boolean, required: true, default: false },
     visits: { type: Number, required: true, default: 0 },
     checkouts: { type: Number, required: true, default: 0 },
     startedAt: { type: Date, default: null },

@@ -410,6 +410,31 @@ const OPERATIONS: Operation[] = [
     source: 'mutation { setCartLiveSession(token: "x", code: null) { total } }',
   },
   {
+    field: 'Query.discountCodes',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ discountCodes { edges { cursor } } }',
+  },
+  {
+    field: 'Query.discountCode',
+    roles: ['OWNER', 'MANAGER'],
+    source: `{ discountCode(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Mutation.createDiscountCode',
+    roles: ['OWNER', 'MANAGER'],
+    source: 'mutation { createDiscountCode(input: { code: "a b", type: FIXED, value: 1 }) { id } }',
+  },
+  {
+    field: 'Mutation.updateDiscountCode',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateDiscountCode(id: "${UNKNOWN_ID}", input: { active: false }) { id } }`,
+  },
+  {
+    field: 'Mutation.setCartDiscount',
+    roles: [],
+    source: 'mutation { setCartDiscount(token: "x", code: null) { total } }',
+  },
+  {
     field: 'Query.notificationOutbox',
     roles: ['OWNER', 'MANAGER'],
     source: '{ notificationOutbox { edges { cursor } } }',

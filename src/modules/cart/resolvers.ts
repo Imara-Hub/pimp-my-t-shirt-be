@@ -26,6 +26,7 @@ export const cartResolvers: Resolvers = {
   },
   CartQuote: {
     expiresAt: (q) => q.cart.expiresAt,
+    discountCode: (q) => q.cart.discountCode ?? null,
   },
   CartLine: {
     variantId: (l) => l.line.variantId.toHexString(),

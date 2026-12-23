@@ -38,5 +38,7 @@ export const CartIssueCode = {
   DELIVERY_UNAVAILABLE: 'DELIVERY_UNAVAILABLE',
   /** Fewer left at the live price than the line asks for (details: quantityLeft; 0 = sold out). */
   LIVE_SOLD_OUT: 'LIVE_SOLD_OUT',
+  /** The discount code can no longer be used (details: discountRefusal). Remove it or fix the cart. */
+  DISCOUNT_UNAVAILABLE: 'DISCOUNT_UNAVAILABLE',
 } as const;
 export type CartIssueCode = (typeof CartIssueCode)[keyof typeof CartIssueCode];

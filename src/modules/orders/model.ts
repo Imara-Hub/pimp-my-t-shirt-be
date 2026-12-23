@@ -132,8 +132,11 @@ export interface OrderRecord {
   lines: OrderLineRecord[];
   delivery: OrderDeliveryRecord;
   subtotal: number;
-  /** Feature 16. */
+  /** Taken off the items by a discount code (Feature 16), whole TZS. */
   discount: number;
+  /** The code used (snapshot), and the discount it came from (its use is given back on expiry). */
+  discountCode: string | null;
+  discountId: Types.ObjectId | null;
   deliveryFee: number;
   /** Custom orders: the design fee, once per order (0 otherwise). */
   designFee: number;
@@ -246,6 +249,8 @@ const orderSchema = new Schema<OrderRecord>(
     delivery: { type: deliverySchema, required: true },
     subtotal: { type: Number, required: true, min: 0 },
     discount: { type: Number, required: true, min: 0 },
+    discountCode: { type: String, default: null },
+    discountId: { type: Schema.Types.ObjectId, default: null },
     deliveryFee: { type: Number, required: true, min: 0 },
     designFee: { type: Number, required: true, default: 0, min: 0 },
     total: { type: Number, required: true, min: 0 },

@@ -85,6 +85,7 @@ const SessionFields = {
   startsAt: z.coerce.date().nullish(),
   endsAt: z.coerce.date().nullish(),
   payOnDeliveryEnabled: z.boolean().optional(),
+  discountsAllowed: z.boolean().optional(),
   products: zProducts,
 };
 
@@ -95,6 +96,7 @@ const UpdateInput = z
     startsAt: SessionFields.startsAt,
     endsAt: SessionFields.endsAt,
     payOnDeliveryEnabled: SessionFields.payOnDeliveryEnabled,
+    discountsAllowed: SessionFields.discountsAllowed,
     products: zProducts.optional(),
   })
   .strict();
@@ -171,6 +173,7 @@ async function snapshot(s: LiveSessionRecord, session: ClientSession) {
     startsAt: s.startsAt,
     endsAt: s.endsAt,
     payOnDeliveryEnabled: s.payOnDeliveryEnabled,
+    discountsAllowed: s.discountsAllowed ?? false,
     products: products.map((p) => ({
       productId: p.productId,
       livePrice: p.livePrice,
@@ -229,6 +232,7 @@ export async function createLiveSession(
               startsAt: input.startsAt ?? null,
               endsAt: input.endsAt ?? null,
               payOnDeliveryEnabled: input.payOnDeliveryEnabled ?? true,
+              discountsAllowed: input.discountsAllowed ?? false,
               createdBy: new Types.ObjectId(actor.staffId),
             },
           ],
@@ -280,6 +284,9 @@ export async function updateLiveSession(
           ...(input.payOnDeliveryEnabled === undefined
             ? {}
             : { payOnDeliveryEnabled: input.payOnDeliveryEnabled }),
+          ...(input.discountsAllowed === undefined
+            ? {}
+            : { discountsAllowed: input.discountsAllowed }),
         },
       },
       { session },
