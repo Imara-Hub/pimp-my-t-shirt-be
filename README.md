@@ -290,6 +290,22 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
   never counted (paid twice, wrong amount). Audited.
 - Also: `updateOrderCourier`, `addOrderNote` (internal notes), `Order.payments` via a DataLoader.
 
+### Notifications
+
+- Buyer messages (Swahili or English, from the order's language): order confirmed (pay on delivery),
+  payment received (online or collected in full), shipped (again after a failed delivery), ready for
+  pickup, cancelled, refunded. Always by SMS; also by email when the buyer gave an address.
+- Staff alerts by email (in both languages): new confirmed order (OWNER, MANAGER, ORDER_STAFF), refund due
+  and low stock (OWNER, MANAGER). Low stock fires when what is available drops to the threshold, at most
+  once a day per variant.
+- Every message is written to `notification_outbox` **in the same transaction** as the event. Its `key`
+  is unique, so the same event is never queued twice. The job `send-notifications` (every 15 s) claims
+  each due message atomically (safe on several servers), sends it, and on failure retries after 1 min,
+  5 min, 15 min, 1 h and 3 h, then marks it FAILED. A failed SMS never touches the order.
+- Staff: `notificationOutbox` and `retryNotification` (OWNER, MANAGER); `Order.notifications`.
+- Email: `EMAIL_DRIVER=console` only (refused in production) until the Resend adapter is written.
+- Dev only: `devSendNotifications` (run the job now) and `devEmailInbox`.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

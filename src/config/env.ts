@@ -61,6 +61,9 @@ const EnvSchema = z
 
     // Online payments (Feature 11). Only the mock gateway exists until the real one is added.
     PAYMENT_DRIVER: z.enum(['mock']).default('mock'),
+
+    // Email (Feature 13). Only the console driver exists until the Resend adapter is added.
+    EMAIL_DRIVER: z.enum(['console']).default('console'),
     /** Signs mock gateway webhooks. Development and tests only. */
     MOCK_PAYMENT_WEBHOOK_SECRET: z
       .string()
@@ -82,6 +85,10 @@ const EnvSchema = z
   .refine((env) => env.NODE_ENV !== 'production' || env.SMS_DRIVER !== 'console', {
     message: 'console SMS is for development only; set a real SMS gateway in production',
     path: ['SMS_DRIVER'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || env.EMAIL_DRIVER !== 'console', {
+    message: 'console email is for development only; set a real email provider in production',
+    path: ['EMAIL_DRIVER'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.PAYMENT_DRIVER !== 'mock', {
     message: 'the mock payment gateway is for development only; set the real gateway in production',

@@ -48,6 +48,8 @@ const config: CodegenConfig = {
           Payment: '../../modules/payments/model.js#PaymentRecord',
           PaymentRefund: '../../modules/payments/model.js#PaymentRefundRecord',
           OrderNote: '../../modules/orders/model.js#OrderNoteRecord',
+          Notification: '../../modules/notifications/model.js#OutboxRecord',
+          DevEmail: '../../providers/email/console.js#SentEmail',
           OrderCollection: '../../modules/orders/model.js#OrderCollectionRecord',
           OrderRefund: '../../modules/orders/model.js#OrderRefundRecord',
           OrderRestock: '../../modules/orders/model.js#OrderRestockRecord',

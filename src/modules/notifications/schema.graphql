@@ -1,0 +1,57 @@
+enum NotificationChannel {
+  SMS
+  EMAIL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  "Given up after the last try. retryNotification tries again."
+  FAILED
+}
+
+"One SMS or email in the outbox (staff)."
+type Notification {
+  id: ID!
+  "ORDER_CONFIRMED, PAYMENT_RECEIVED, SHIPPED, READY_FOR_PICKUP, CANCELLED, REFUNDED, NEW_ORDER, REFUND_DUE or LOW_STOCK."
+  template: String!
+  channel: NotificationChannel!
+  "Phone shown masked (+255 7** *** 678); email address in full."
+  to: String!
+  subject: String
+  text: String!
+  status: NotificationStatus!
+  attempts: Int!
+  lastError: String
+  createdAt: DateTime!
+  sentAt: DateTime
+}
+
+type NotificationEdge {
+  cursor: String!
+  node: Notification!
+}
+
+type NotificationConnection {
+  edges: [NotificationEdge!]!
+  pageInfo: PageInfo!
+}
+
+extend type Order {
+  "Messages sent (or waiting) about this order, oldest first."
+  notifications: [Notification!]!
+}
+
+extend type Query {
+  "The outbox, newest first."
+  notificationOutbox(
+    first: Int = 20
+    after: String
+    status: NotificationStatus
+  ): NotificationConnection! @staff(roles: [MANAGER])
+}
+
+extend type Mutation {
+  "Try a FAILED message again."
+  retryNotification(id: ID!): Notification @staff(roles: [MANAGER])
+}

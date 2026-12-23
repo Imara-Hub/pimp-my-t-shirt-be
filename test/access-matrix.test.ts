@@ -364,6 +364,16 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER'],
     source: `mutation { recordPaymentRefund(paymentId: "${UNKNOWN_ID}", input: { method: CASH, reference: "xxx" }) { id } }`,
   },
+  {
+    field: 'Query.notificationOutbox',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ notificationOutbox { edges { cursor } } }',
+  },
+  {
+    field: 'Mutation.retryNotification',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { retryNotification(id: "${UNKNOWN_ID}") { id } }`,
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',
@@ -400,6 +410,16 @@ const OPERATIONS: Operation[] = [
     field: 'Mutation.devCheckPendingPayments',
     roles: [],
     source: 'mutation { devCheckPendingPayments }',
+  },
+  {
+    field: 'Query.devEmailInbox',
+    roles: [],
+    source: '{ devEmailInbox(to: "a@example.com") { subject } }',
+  },
+  {
+    field: 'Mutation.devSendNotifications',
+    roles: [],
+    source: 'mutation { devSendNotifications }',
   },
   {
     field: 'Query.devQuoteDelivery',

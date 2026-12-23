@@ -172,6 +172,27 @@ async function recordMovement(
     ],
     { session },
   );
+  const availableChange = change.onHand - change.reserved;
+  if (availableChange < 0) {
+    for (const handler of availableDroppedHandlers) {
+      await handler(after, availableOf(after) - availableChange, session);
+    }
+  }
+}
+
+/**
+ * Called inside the transaction of every stock change that lowers what is available (reserve,
+ * write-off, a lower count), with what was available before. Registered by the notifications module
+ * (low-stock alerts), so stock does not depend on it.
+ */
+export type AvailableDroppedHandler = (
+  variant: VariantRecord,
+  availableBefore: number,
+  session: ClientSession,
+) => Promise<void>;
+const availableDroppedHandlers: AvailableDroppedHandler[] = [];
+export function onAvailableDropped(handler: AvailableDroppedHandler): void {
+  if (!availableDroppedHandlers.includes(handler)) availableDroppedHandlers.push(handler);
 }
 
 /** Applies an atomic conditional update to one variant; null if the condition did not hold. */

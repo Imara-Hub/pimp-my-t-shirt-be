@@ -21,9 +21,11 @@ import {
   STAFF_ORDER_STATUSES,
   type StaffOrderStatus,
 } from '../../shared/orders.js';
+import { BuyerTemplate } from '../../shared/notifications.js';
 import { zObjectId, zPageArgs } from '../../shared/schemas.js';
 import { ReleaseReason, ReservationStatus } from '../../shared/stock.js';
 import { auditSnapshot, recordAudit, type Actor } from '../audit/service.js';
+import { alertRefundDue, notifyBuyer } from '../notifications/service.js';
 import { ReservationModel, type ReservationRecord } from '../stock/model.js';
 import { commitReservation, receiveStockIn, releaseReservation } from '../stock/service.js';
 import { ORDER_ENTITY, OrderModel, type OrderRecord } from './model.js';
@@ -129,7 +131,11 @@ export const refundable = (o: Pick<OrderRecord, 'amountPaid' | 'amountRefunded'>
   o.amountPaid - o.amountRefunded;
 
 /** When money stays with a closed order (cancelled or returned), it must go back: REFUND_DUE. */
-async function refundIfPaid(order: OrderRecord, session: ClientSession): Promise<void> {
+async function refundIfPaid(
+  order: OrderRecord,
+  why: 'CANCELLED' | 'RETURNED',
+  session: ClientSession,
+): Promise<void> {
   if (refundable(order) <= 0) return;
   if (
     order.paymentStatus === PaymentStatus.PAID ||
@@ -138,6 +144,7 @@ async function refundIfPaid(order: OrderRecord, session: ClientSession): Promise
     await movePaymentStatus(order._id, PaymentStatus.REFUND_DUE, session, {
       refundDueAt: new Date(),
     });
+    await alertRefundDue(order, refundable(order), why, why.toLowerCase(), session);
   }
 }
 
@@ -235,7 +242,17 @@ export async function updateOrderStatus(
         await commitReservation(reservation._id, session, actor);
       }
     }
-    if (input.status === OrderStatus.RETURNED) await refundIfPaid(moved, session);
+    if (input.status === OrderStatus.RETURNED) await refundIfPaid(moved, 'RETURNED', session);
+    if (input.status === OrderStatus.SHIPPED) {
+      // Keyed by the history position: shipping again after a failed delivery tells the buyer again.
+      await notifyBuyer(moved, BuyerTemplate.SHIPPED, String(moved.statusHistory.length), session, {
+        courierName: moved.courier?.name ?? null,
+        trackingReference: moved.courier?.trackingReference ?? null,
+      });
+    }
+    if (input.status === OrderStatus.READY_FOR_PICKUP) {
+      await notifyBuyer(moved, BuyerTemplate.READY_FOR_PICKUP, 'ready', session);
+    }
     return orderIn(id, session);
   });
 }
@@ -315,7 +332,8 @@ export async function cancelOrder(
     ) {
       await releaseReservation(reservation._id, ReleaseReason.CANCELLED, session, actor);
     }
-    await refundIfPaid(moved, session);
+    await refundIfPaid(moved, 'CANCELLED', session);
+    await notifyBuyer(moved, BuyerTemplate.CANCELLED, 'cancelled', session);
     const after = await orderIn(id, session);
     await audit(
       actor,

@@ -18,6 +18,7 @@ import {
 } from '../../providers/payment/types.js';
 import { PaymentMethod } from '../../shared/cart.js';
 import { ErrorCode } from '../../shared/error-codes.js';
+import { BuyerTemplate } from '../../shared/notifications.js';
 import { zPageArgs } from '../../shared/schemas.js';
 import {
   CollectionMethod,
@@ -36,6 +37,7 @@ import {
   PaymentAttemptStatus,
 } from '../../shared/payments.js';
 import { recordAudit, type Actor } from '../audit/service.js';
+import { alertNewOrder, alertRefundDue, notifyBuyer } from '../notifications/service.js';
 import { ORDER_ENTITY, OrderModel, type OrderRecord } from '../orders/model.js';
 import {
   buyerOrder,
@@ -323,7 +325,22 @@ async function applyGatewayAnswer(
         reported: { reference: tx.reference, amount: tx.amount, currency: tx.currency },
         settledAt: new Date(),
       });
-      if (!moved || !wasActive) return;
+      if (!moved) return;
+      if (tx.status === 'SUCCEEDED') {
+        const closed = await OrderModel.findById(payment.orderId, null, {
+          session,
+        }).lean<OrderRecord>();
+        if (closed) {
+          await alertRefundDue(
+            closed,
+            tx.amount,
+            `MISMATCH_${mismatch}`,
+            `payment:${payment._id.toHexString()}`,
+            session,
+          );
+        }
+      }
+      if (!wasActive) return;
       const order = await OrderModel.findById(payment.orderId, { paymentStatus: 1 }, { session });
       if (order?.paymentStatus === PaymentStatus.PENDING) {
         await movePaymentStatus(payment.orderId, PaymentStatus.UNPAID, session);
@@ -388,8 +405,15 @@ async function paySucceeded(
         amountPaid: order.amountPaid + payment.amount,
       });
     }
-    // Staff alert (notifications come with Feature 13): a warning and the paymentIssues list.
-    logger.warn({ orderNumber: order.number, why }, 'STAFF ALERT: payment must be refunded');
+    // Staff alert (email, outbox) and the paymentIssues / refundDueOrders lists.
+    await alertRefundDue(
+      order,
+      payment.amount,
+      why,
+      `payment:${payment._id.toHexString()}`,
+      session,
+    );
+    logger.warn({ orderNumber: order.number, why }, 'payment must be refunded');
     return 'REFUND_DUE';
   };
 
@@ -400,7 +424,10 @@ async function paySucceeded(
   if (order.status === OrderStatus.PENDING) {
     await confirmReservation(order.reservationId, session);
     await movePaymentStatus(order._id, PaymentStatus.PAID, session, paid);
-    await moveOrder(order._id, OrderStatus.CONFIRMED, SYSTEM, session, { confirmedAt: now });
+    const confirmed = await moveOrder(order._id, OrderStatus.CONFIRMED, SYSTEM, session, {
+      confirmedAt: now,
+    });
+    await paidNotices(confirmed, payment.amount, session);
     return 'SUCCEEDED';
   }
   if (order.status === OrderStatus.EXPIRED && reserveAgain) {
@@ -419,9 +446,20 @@ async function paySucceeded(
       reservationId: reservation._id,
       holdExpiresAt: null,
     });
+    await paidNotices(
+      (await OrderModel.findById(order._id, null, { session }).lean<OrderRecord>())!,
+      payment.amount,
+      session,
+    );
     return 'SUCCEEDED_LATE';
   }
   return refundDue(order.status === OrderStatus.EXPIRED ? 'EXPIRED_NO_STOCK' : 'ORDER_CLOSED');
+}
+
+/** Paid online: the buyer's receipt (which also says the order is confirmed) and the staff alert. */
+async function paidNotices(order: OrderRecord, amount: number, session: ClientSession) {
+  await notifyBuyer(order, BuyerTemplate.PAYMENT_RECEIVED, 'online', session, { amount });
+  await alertNewOrder(order, session);
 }
 
 // --- webhooks -----------------------------------------------------------------------------------
@@ -642,6 +680,11 @@ export async function recordOrderPayment(
     } else {
       await movePaymentStatus(id, to, session, extra);
     }
+    if (to === PaymentStatus.PAID) {
+      await notifyBuyer(order, BuyerTemplate.PAYMENT_RECEIVED, 'collected', session, {
+        amount: order.total,
+      });
+    }
     await recordAudit(
       {
         actor,
@@ -719,6 +762,9 @@ export async function recordOrderRefund(
     }
     if (amountRefunded === order.amountPaid) {
       await movePaymentStatus(id, PaymentStatus.REFUNDED, session);
+      await notifyBuyer(order, BuyerTemplate.REFUNDED, 'refunded', session, {
+        amount: amountRefunded,
+      });
       await PaymentModel.updateMany(
         {
           orderId: id,
