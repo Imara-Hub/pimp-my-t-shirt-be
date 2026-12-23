@@ -1,0 +1,29 @@
+"A buyer, known by phone number. Created and updated from their orders. Staff only."
+type Customer {
+  id: ID!
+  name: String!
+  "E.164, e.g. +255712345678."
+  phone: String!
+  email: String
+  orderCount: Int!
+  firstOrderAt: DateTime!
+  lastOrderAt: DateTime!
+  createdAt: DateTime!
+}
+
+type CustomerEdge {
+  cursor: String!
+  node: Customer!
+}
+
+type CustomerConnection {
+  edges: [CustomerEdge!]!
+  pageInfo: PageInfo!
+}
+
+extend type Query {
+  "Most recent buyers first. search: a phone number (any local form, exact) or part of a name."
+  customers(first: Int = 20, after: String, search: String): CustomerConnection!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+  customer(id: ID!): Customer! @staff(roles: [MANAGER, ORDER_STAFF])
+}

@@ -1,0 +1,41 @@
+# Development and test only: this file is not loaded when NODE_ENV=production.
+# It lets Postman try phone confirmation and customers before checkout exists (Feature 10).
+
+"Development only."
+type DevPhoneConfirmation {
+  id: ID!
+  phone: String!
+  status: String!
+  attempts: Int!
+  sends: Int!
+  expiresAt: DateTime!
+}
+
+"Development only: an SMS the console provider would have sent."
+type DevSms {
+  to: String!
+  text: String!
+  sentAt: DateTime!
+}
+
+input DevCustomerInput {
+  phone: String!
+  name: String!
+  email: String
+}
+
+extend type Query {
+  "Development only: SMS sent to this phone, newest first (console SMS provider)."
+  devSmsInbox(phone: String!): [DevSms!]! @public
+}
+
+extend type Mutation {
+  "Development only: starts a phone confirmation as checkout will, and sends the code."
+  devStartPhoneConfirmation(phone: String!, language: Language = SW): DevPhoneConfirmation! @public
+  "Development only."
+  devResendPhoneCode(id: ID!): DevPhoneConfirmation! @public
+  "Development only."
+  devCheckPhoneCode(id: ID!, code: String!): DevPhoneConfirmation! @public
+  "Development only: records a customer as an order will."
+  devRecordCustomer(input: DevCustomerInput!): Customer! @public
+}

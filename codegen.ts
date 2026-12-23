@@ -1,7 +1,11 @@
 import type { CodegenConfig } from '@graphql-codegen/cli';
 
 const config: CodegenConfig = {
-  schema: ['src/graphql/base.graphql', 'src/modules/**/schema.graphql'],
+  schema: [
+    'src/graphql/base.graphql',
+    'src/modules/**/schema.graphql',
+    'src/modules/**/dev.graphql',
+  ],
   generates: {
     'src/graphql/generated/resolvers-types.ts': {
       plugins: ['typescript', 'typescript-resolvers'],
@@ -26,6 +30,9 @@ const config: CodegenConfig = {
           ProductVariant: '../../modules/catalogue/model.js#VariantView',
           CatalogueVariant: '../../modules/catalogue/model.js#VariantView',
           StockMovement: '../../modules/stock/model.js#StockMovementRecord',
+          Customer: '../../modules/customers/model.js#CustomerRecord',
+          DevPhoneConfirmation: '../../modules/customers/model.js#PhoneConfirmationRecord',
+          DevSms: '../../providers/sms/console.js#SentSms',
         },
       },
     },

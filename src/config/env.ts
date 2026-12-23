@@ -52,6 +52,12 @@ const EnvSchema = z
     LOCAL_STORAGE_DIR: z.string().min(1).default('.storage'),
     /** How clients reach this API, for local storage links. Defaults to http://localhost:PORT. */
     LOCAL_STORAGE_BASE_URL: optionalString.pipe(z.url().optional()),
+
+    // Phone confirmation and SMS (Feature 7)
+    /** Key for hashing SMS confirmation codes (HMAC); codes are never stored in clear text. */
+    OTP_SECRET: z.string().min(32, { message: 'must be at least 32 characters' }),
+    /** console: prints SMS in the server console (development and tests only). */
+    SMS_DRIVER: z.enum(['console']).default('console'),
   })
   .refine((env) => env.COOKIE_SAMESITE !== 'none' || env.COOKIE_SECURE, {
     message: 'must be true when COOKIE_SAMESITE=none (browsers reject the cookie otherwise)',
@@ -64,6 +70,10 @@ const EnvSchema = z
   .refine((env) => env.NODE_ENV !== 'production' || env.BCRYPT_COST >= 10, {
     message: 'must be at least 10 in production',
     path: ['BCRYPT_COST'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || env.SMS_DRIVER !== 'console', {
+    message: 'console SMS is for development only; set a real SMS gateway in production',
+    path: ['SMS_DRIVER'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.STORAGE_DRIVER === 's3', {
     message: 'must be s3 in production (local storage is for tests only)',

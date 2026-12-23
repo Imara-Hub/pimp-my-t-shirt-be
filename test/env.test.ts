@@ -13,6 +13,7 @@ const s3 = {
 const valid = {
   MONGODB_URI: 'mongodb://localhost:27017/pimp_dev?directConnection=true',
   JWT_ACCESS_SECRET: 'x'.repeat(32),
+  OTP_SECRET: 'o'.repeat(32),
   ...s3,
 };
 
@@ -36,13 +37,16 @@ describe('env validation', () => {
       S3_REGION: 'auto',
       S3_FORCE_PATH_STYLE: false,
       LOCAL_STORAGE_DIR: '.storage',
+      OTP_SECRET: valid.OTP_SECRET,
+      SMS_DRIVER: 'console',
     });
   });
 
   it('local storage needs no S3 settings outside production', () => {
-    const { MONGODB_URI, JWT_ACCESS_SECRET } = valid;
+    const { MONGODB_URI, JWT_ACCESS_SECRET, OTP_SECRET } = valid;
     expect(
-      parseEnv({ MONGODB_URI, JWT_ACCESS_SECRET, STORAGE_DRIVER: 'local' }).STORAGE_DRIVER,
+      parseEnv({ MONGODB_URI, JWT_ACCESS_SECRET, OTP_SECRET, STORAGE_DRIVER: 'local' })
+        .STORAGE_DRIVER,
     ).toBe('local');
   });
 
@@ -64,6 +68,9 @@ describe('env validation', () => {
     ],
     ['a low BCRYPT_COST in production', { ...valid, NODE_ENV: 'production', BCRYPT_COST: '4' }],
     ['MONGODB_URI with wrong scheme', { MONGODB_URI: 'postgres://x' }],
+    ['missing OTP_SECRET', { ...valid, OTP_SECRET: undefined }],
+    ['OTP_SECRET shorter than 32 characters', { ...valid, OTP_SECRET: 'short' }],
+    ['console SMS in production', { ...valid, NODE_ENV: 'production' }],
     ['non-numeric PORT', { ...valid, PORT: 'abc' }],
     ['PORT out of range', { ...valid, PORT: '70000' }],
     ['unknown NODE_ENV', { ...valid, NODE_ENV: 'staging' }],

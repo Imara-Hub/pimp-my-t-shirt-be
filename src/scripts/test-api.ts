@@ -79,6 +79,7 @@ async function waitForHealth(
 async function seed(uri: string): Promise<void> {
   process.env.MONGODB_URI = uri;
   process.env.JWT_ACCESS_SECRET ??= 'seed-only-secret-not-used-for-tokens-000';
+  process.env.OTP_SECRET ??= 'seed-only-otp-secret-not-used-for-codes-0';
   process.env.BCRYPT_COST = '4';
   process.env.LOG_LEVEL = 'warn';
   process.env.NODE_ENV = 'test';
@@ -185,6 +186,8 @@ async function main(): Promise<number> {
       LOG_LEVEL: 'warn',
       // Fresh secret per run; production-like cookie settings (SameSite=None; Secure).
       JWT_ACCESS_SECRET: randomBytes(48).toString('base64url'),
+      OTP_SECRET: randomBytes(48).toString('base64url'),
+      SMS_DRIVER: 'console',
       BCRYPT_COST: '4',
       COOKIE_SAMESITE: 'none',
       COOKIE_SECURE: 'true',

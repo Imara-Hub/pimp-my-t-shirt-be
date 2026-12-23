@@ -215,6 +215,42 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER', 'MANAGER'],
     source: `mutation { writeOffStock(input: { variantId: "${UNKNOWN_ID}", quantity: 1, reason: DAMAGED }) { id } }`,
   },
+  {
+    field: 'Query.customers',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: '{ customers { edges { node { id phone } } } }',
+  },
+  {
+    field: 'Query.customer',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `{ customer(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  // Development only (dev.graphql): public, and absent from the production schema (tested below).
+  {
+    field: 'Query.devSmsInbox',
+    roles: [],
+    source: '{ devSmsInbox(phone: "0712345678") { text } }',
+  },
+  {
+    field: 'Mutation.devStartPhoneConfirmation',
+    roles: [],
+    source: 'mutation { devStartPhoneConfirmation(phone: "not a phone") { id } }',
+  },
+  {
+    field: 'Mutation.devResendPhoneCode',
+    roles: [],
+    source: `mutation { devResendPhoneCode(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Mutation.devCheckPhoneCode',
+    roles: [],
+    source: `mutation { devCheckPhoneCode(id: "${UNKNOWN_ID}", code: "123456") { id } }`,
+  },
+  {
+    field: 'Mutation.devRecordCustomer',
+    roles: [],
+    source: 'mutation { devRecordCustomer(input: { phone: "x", name: "x" }) { id } }',
+  },
 ];
 
 let schema: GraphQLSchema;
@@ -265,4 +301,23 @@ it('lists every Query and Mutation field', () => {
     .flatMap((t) => Object.keys(t.getFields()).map((f) => `${t.name}.${f}`))
     .sort();
   expect(OPERATIONS.map((o) => o.field).sort()).toEqual(fields);
+});
+
+it('the production schema has no development-only operations', () => {
+  const production = buildSchema({ includeDev: false });
+  const fields = [production.getQueryType(), production.getMutationType()]
+    .filter((t) => t != null)
+    .flatMap((t) => Object.keys(t.getFields()));
+  expect(fields.filter((f) => f.startsWith('dev'))).toEqual([]);
+  expect(production.getType('DevSms')).toBeUndefined();
+  expect(fields).toContain('customers');
+  // Every dev operation is named dev..., so the check above covers them all.
+  expect(
+    OPERATIONS.filter((o) => !fields.includes(o.field.split('.')[1]!)).map((o) => o.field),
+  ).toEqual(expect.arrayContaining(['Mutation.devCheckPhoneCode']));
+  expect(
+    OPERATIONS.filter((o) => !fields.includes(o.field.split('.')[1]!)).every((o) =>
+      o.field.split('.')[1]!.startsWith('dev'),
+    ),
+  ).toBe(true);
 });

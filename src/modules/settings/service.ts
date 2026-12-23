@@ -2,9 +2,9 @@ import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { isDuplicateKeyError } from '../../lib/mongo-errors.js';
 import { withTransaction } from '../../lib/transactions.js';
+import { zContactPhone } from '../../lib/phone.js';
 import { parseInput } from '../../lib/validate.js';
 import {
-  zE164Phone,
   zEmail,
   zLocalizedText,
   zMoneyTzs,
@@ -33,8 +33,8 @@ const UpdateSettingsInput = z
     logoUploadId: zObjectId.nullable().optional(),
     contacts: z
       .object({
-        phone: zE164Phone.nullable().optional(),
-        whatsapp: zE164Phone.nullable().optional(),
+        phone: zContactPhone.nullable().optional(),
+        whatsapp: zContactPhone.nullable().optional(),
         email: zEmail.nullable().optional(),
         instagram: zSocialHandle.nullable().optional(),
         tiktok: zSocialHandle.nullable().optional(),

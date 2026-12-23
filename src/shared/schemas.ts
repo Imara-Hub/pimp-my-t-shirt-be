@@ -27,12 +27,6 @@ export const zLocalizedText = (maxLength = 200) =>
 /** Whole Tanzanian shillings (rule 1): an integer, never negative, never a float. */
 export const zMoneyTzs = z.number().int().min(0).max(1_000_000_000);
 
-/** A phone number already in E.164 form, e.g. +255712345678. */
-export const zE164Phone = z
-  .string()
-  .trim()
-  .regex(/^\+[1-9]\d{7,14}$/, { message: 'must be in international form, e.g. +255712345678' });
-
 export const zHttpsUrl = z
   .string()
   .trim()

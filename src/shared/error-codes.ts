@@ -59,6 +59,18 @@ export const ErrorCode = {
   OUT_OF_STOCK: 'OUT_OF_STOCK',
   /** The change would leave less on hand than is reserved for orders; see details.reserved. */
   STOCK_BELOW_RESERVED: 'STOCK_BELOW_RESERVED',
+
+  // Feature 7: phone confirmation
+  /** Wrong confirmation code; see details.attemptsLeft. */
+  CODE_INVALID: 'CODE_INVALID',
+  /** The code has expired: ask for a new one. */
+  CODE_EXPIRED: 'CODE_EXPIRED',
+  /** The phone number was already confirmed with this code. */
+  CODE_ALREADY_USED: 'CODE_ALREADY_USED',
+  /** Too many wrong codes: ask for a new one. */
+  CODE_ATTEMPTS_EXCEEDED: 'CODE_ATTEMPTS_EXCEEDED',
+  /** The SMS could not be sent; try again. */
+  SMS_SEND_FAILED: 'SMS_SEND_FAILED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

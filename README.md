@@ -175,6 +175,24 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
   transaction. The `release-expired-holds` job (every minute) releases HELD reservations past their
   expiry; each is claimed atomically, so several servers can run it at once.
 
+### Customers and phone confirmation
+
+- **Phones** (`src/lib/phone.ts`): Tanzanian numbers in any local form (`0712 345 678`, `712345678`,
+  `255712345678`) are stored as E.164 (`+255712345678`). Customer phones must be mobiles (+255 6 or 7).
+  Shop contact phones accept any Tanzanian number or a foreign E.164 number. Logs use `maskPhone`
+  (`+255 7** *** 678`), never a full number.
+- **SMS codes** (`src/modules/customers/confirmation.ts`) confirm a pay-on-delivery order's phone. They
+  never log anyone in. 6 digits, stored only as an HMAC (`OTP_SECRET`), 5 minutes, 5 wrong tries (then
+  locked), 3 new codes at most, 60 seconds apart, 5 codes per phone per hour. Checking a code runs
+  outside any transaction, so a wrong guess is always counted.
+- **SMS provider** (`src/providers/sms/`): `SMS_DRIVER=console` prints each SMS in the server console
+  (phone masked) and is refused in production. The real gateway is added once its account is chosen.
+- **Customers**: one record per phone (name, email, order count, first and last order), created from
+  orders. Staff only: `customers(search)` and `customer(id)` for OWNER, MANAGER and ORDER_STAFF.
+- **Development-only operations** (`dev.graphql`, never loaded when `NODE_ENV=production`):
+  `devStartPhoneConfirmation`, `devSmsInbox`, `devResendPhoneCode`, `devCheckPhoneCode` and
+  `devRecordCustomer` stand in for checkout until Feature 10, so Postman can try them.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

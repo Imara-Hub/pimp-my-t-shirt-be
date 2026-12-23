@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => ({
       MONGODB_URI: 'mongodb://127.0.0.1:1/unused_test',
       JWT_ACCESS_SECRET: 'test-only-jwt-secret-0123456789abcdef',
       BCRYPT_COST: '4',
+      OTP_SECRET: 'test-only-otp-secret-0123456789abcdef',
       // Tests talk plain HTTP; the production defaults (none + secure) are covered in cookies.test.ts.
       COOKIE_SAMESITE: 'lax',
       COOKIE_SECURE: 'false',

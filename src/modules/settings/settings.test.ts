@@ -70,6 +70,14 @@ describe('defaults', () => {
 });
 
 describe('updateSettings', () => {
+  it('contact phones in local forms are stored in E.164', async () => {
+    const owner = await insertStaff('OWNER');
+    const after = await updateSettings(actorOf(owner), {
+      contacts: { phone: '0712 345 678', whatsapp: '+254 712 345 678' },
+    });
+    expect(after.contacts).toMatchObject({ phone: '+255712345678', whatsapp: '+254712345678' });
+  });
+
   it('settings saved before a field existed get its default, also after an update', async () => {
     // A shop whose settings were saved before Feature 6 added lowStockThreshold.
     const { lowStockThreshold: _added, ...older } = DEFAULT_SETTINGS;
@@ -174,7 +182,8 @@ describe('updateSettings', () => {
     [{ logoUploadId: 'not-an-id' }, 'logoUploadId'],
     [{ name: { sw: '', en: 'x' } }, 'name.sw'],
     [{ name: null }, 'name'],
-    [{ contacts: { phone: '0712345678' } }, 'contacts.phone'],
+    [{ contacts: { phone: '12345' } }, 'contacts.phone'],
+    [{ contacts: { whatsapp: '+255 99 123' } }, 'contacts.whatsapp'],
     [{ contacts: { email: 'not-an-email' } }, 'contacts.email'],
     [{ contacts: { tiktok: 'has spaces' } }, 'contacts.tiktok'],
   ])('rejects %j', async (input, field) => {

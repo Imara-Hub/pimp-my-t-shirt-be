@@ -1,3 +1,5 @@
+import { escapeRegex } from './regex.js';
+
 /** Removes accents ("Été" becomes "Ete"), for slugs and SKUs. */
 export function foldAccents(text: string): string {
   return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
@@ -30,5 +32,5 @@ export function firstFreeSlug(base: string, taken: Iterable<string>): string {
 
 /** Regex matching base and base-N, for finding the slugs that could clash. */
 export function slugFamilyRegex(base: string): RegExp {
-  return new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-\\d+)?$`);
+  return new RegExp(`^${escapeRegex(base)}(?:-\\d+)?$`);
 }
