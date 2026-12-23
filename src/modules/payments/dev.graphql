@@ -1,0 +1,36 @@
+# Development and test only: this file is not loaded when NODE_ENV=production.
+# The mock gateway: what it would do when the buyer answers the prompt, as a signed webhook that
+# Postman then POSTs to /webhooks/payments/mock with the given header.
+
+enum DevPaymentOutcome {
+  SUCCEEDED
+  FAILED
+}
+
+input DevSimulatePaymentInput {
+  publicCode: String!
+  outcome: DevPaymentOutcome!
+  "Make the gateway report another amount (wrong amount test)."
+  amount: Int
+  "Make the gateway report another currency (wrong currency test)."
+  currency: String
+  "Reuse an event id (duplicate webhook test)."
+  eventId: String
+}
+
+"Development only: the webhook the mock gateway would send."
+type DevPaymentWebhook {
+  url: String!
+  signatureHeader: String!
+  signature: String!
+  "Send exactly these bytes as the request body."
+  body: String!
+  eventId: String!
+}
+
+extend type Mutation {
+  "Development only: the buyer answers the latest prompt of this order."
+  devSimulatePayment(input: DevSimulatePaymentInput!): DevPaymentWebhook! @public
+  "Development only: runs the missed-webhook job now."
+  devCheckPendingPayments: Int! @public
+}

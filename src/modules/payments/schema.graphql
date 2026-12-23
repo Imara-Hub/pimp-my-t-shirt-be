@@ -1,0 +1,91 @@
+enum PaymentAttemptStatus {
+  "The mobile-money prompt went out; waiting for the gateway."
+  PENDING
+  SUCCEEDED
+  FAILED
+  "The gateway reported a different reference, amount or currency. Not accepted."
+  MISMATCH
+}
+
+"One online payment attempt (staff)."
+type Payment {
+  id: ID!
+  orderId: ID!
+  provider: String!
+  providerReference: String
+  amount: Int!
+  currency: String!
+  phone: String!
+  status: PaymentAttemptStatus!
+  "Money that arrived but must be given back (Feature 12 records the refund)."
+  refundDue: Boolean!
+  "Why it failed, did not match or must be refunded, e.g. GATEWAY_FAILED, MISMATCH_AMOUNT, ALREADY_PAID."
+  note: String
+  reportedAmount: Int
+  reportedCurrency: String
+  createdAt: DateTime!
+  settledAt: DateTime
+  "Set once the OWNER recorded giving the money back."
+  refund: PaymentRefund
+}
+
+type PaymentRefund {
+  method: RefundMethod!
+  reference: String!
+  note: String
+  by: Staff
+  at: DateTime!
+}
+
+type PaymentEdge {
+  cursor: String!
+  node: Payment!
+}
+
+type PaymentConnection {
+  edges: [PaymentEdge!]!
+  pageInfo: PageInfo!
+}
+
+type RefundDueOrderEdge {
+  cursor: String!
+  node: Order!
+}
+
+type RefundDueOrderConnection {
+  edges: [RefundDueOrderEdge!]!
+  pageInfo: PageInfo!
+}
+
+input RetryOrderPaymentInput {
+  publicCode: String!
+  "The phone the order was placed with."
+  phone: String!
+  "Another mobile-money number to pay from. Default: the number used before."
+  paymentPhone: String
+}
+
+extend type PublicOrder {
+  "Whether the buyer can (re)start the online payment now."
+  canRetryPayment: Boolean!
+}
+
+extend type Order {
+  paidAt: DateTime
+  refundDueAt: DateTime
+  paymentPhone: String
+  payments: [Payment!]!
+}
+
+extend type Query {
+  "Payments whose money must go back (paid twice, paid a closed order, wrong amount, currency or reference)."
+  paymentIssues(first: Int = 20, after: String): PaymentConnection! @staff(roles: [MANAGER])
+  "Orders whose money must be given back, newest first."
+  refundDueOrders(first: Int = 20, after: String): RefundDueOrderConnection!
+    @staff(roles: [MANAGER])
+}
+
+extend type Mutation {
+  "Pay online again (a failed or unanswered prompt) while the order is held."
+  retryOrderPayment(input: RetryOrderPaymentInput!): PublicOrder! @public
+}

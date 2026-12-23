@@ -221,30 +221,37 @@ async function auditStaffChange(
 // --- staff changes (OWNER, MANAGER) -----------------------------------------------------------
 
 /** Adds stock to the shelf. Audited and recorded as a RECEIVE movement. */
-export async function receiveStock(actor: Actor, rawInput: unknown): Promise<VariantView> {
+export function receiveStock(actor: Actor, rawInput: unknown): Promise<VariantView> {
+  return withTransaction((session) => receiveStockIn(actor, rawInput, session));
+}
+
+/** receiveStock inside the caller's transaction (e.g. returned shirts restocked with their order). */
+export async function receiveStockIn(
+  actor: Actor,
+  rawInput: unknown,
+  session: ClientSession,
+): Promise<VariantView> {
   const input = parseInput(ReceiveInput, rawInput);
   const id = new Types.ObjectId(input.variantId);
-  return withTransaction(async (session) => {
-    const after = await updateVariantIf(id, {}, { $inc: { onHand: input.quantity } }, session);
-    if (!after) throw notFound('Variant');
-    await recordMovement(
-      StockMovementType.RECEIVE,
-      after,
-      { onHand: input.quantity, reserved: 0 },
-      actor,
-      input,
-      session,
-    );
-    await auditStaffChange(
-      actor,
-      'stock.receive',
-      after,
-      after.onHand - input.quantity,
-      input,
-      session,
-    );
-    return viewOf(after, session);
-  });
+  const after = await updateVariantIf(id, {}, { $inc: { onHand: input.quantity } }, session);
+  if (!after) throw notFound('Variant');
+  await recordMovement(
+    StockMovementType.RECEIVE,
+    after,
+    { onHand: input.quantity, reserved: 0 },
+    actor,
+    input,
+    session,
+  );
+  await auditStaffChange(
+    actor,
+    'stock.receive',
+    after,
+    after.onHand - input.quantity,
+    input,
+    session,
+  );
+  return viewOf(after, session);
 }
 
 /**

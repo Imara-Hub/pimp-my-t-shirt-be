@@ -304,6 +304,66 @@ const OPERATIONS: Operation[] = [
     roles: [],
     source: 'mutation { resendOrderCode(publicCode: "x") { status } }',
   },
+  {
+    field: 'Mutation.retryOrderPayment',
+    roles: [],
+    source: 'mutation { retryOrderPayment(input: { publicCode: "x", phone: "x" }) { status } }',
+  },
+  {
+    field: 'Query.paymentIssues',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ paymentIssues { edges { cursor } } }',
+  },
+  {
+    field: 'Query.refundDueOrders',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ refundDueOrders { edges { cursor } } }',
+  },
+  {
+    field: 'Query.orders',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: '{ orders { edges { cursor } } }',
+  },
+  {
+    field: 'Mutation.updateOrderStatus',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { updateOrderStatus(id: "${UNKNOWN_ID}", input: { status: PACKED }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateOrderCourier',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { updateOrderCourier(id: "${UNKNOWN_ID}", input: { name: "x" }) { id } }`,
+  },
+  {
+    field: 'Mutation.addOrderNote',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { addOrderNote(id: "${UNKNOWN_ID}", text: "x") { id } }`,
+  },
+  {
+    field: 'Mutation.recordOrderPayment',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { recordOrderPayment(id: "${UNKNOWN_ID}", input: { amount: 1, method: CASH }) { id } }`,
+  },
+  {
+    field: 'Mutation.cancelOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { cancelOrder(id: "${UNKNOWN_ID}", reason: "x") { id } }`,
+  },
+  {
+    field: 'Mutation.restockReturnedOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { restockReturnedOrder(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Mutation.recordOrderRefund',
+    roles: ['OWNER'],
+    source: `mutation { recordOrderRefund(id: "${UNKNOWN_ID}", input: { amount: 1, method: CASH, reference: "xxx" }) { id } }`,
+  },
+  {
+    field: 'Mutation.recordPaymentRefund',
+    roles: ['OWNER'],
+    source: `mutation { recordPaymentRefund(paymentId: "${UNKNOWN_ID}", input: { method: CASH, reference: "xxx" }) { id } }`,
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',
@@ -329,6 +389,17 @@ const OPERATIONS: Operation[] = [
     field: 'Mutation.devRecordCustomer',
     roles: [],
     source: 'mutation { devRecordCustomer(input: { phone: "x", name: "x" }) { id } }',
+  },
+  {
+    field: 'Mutation.devSimulatePayment',
+    roles: [],
+    source:
+      'mutation { devSimulatePayment(input: { publicCode: "x", outcome: SUCCEEDED }) { body } }',
+  },
+  {
+    field: 'Mutation.devCheckPendingPayments',
+    roles: [],
+    source: 'mutation { devCheckPendingPayments }',
   },
   {
     field: 'Query.devQuoteDelivery',

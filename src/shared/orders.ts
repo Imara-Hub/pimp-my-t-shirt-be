@@ -42,12 +42,50 @@ export const PaymentStatus = {
 } as const;
 export type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
 
+/** The order's payment status (rule 9). PENDING: a mobile-money prompt is waiting for the buyer. */
+export const PAYMENT_STATUS_TRANSITIONS: TransitionTable<PaymentStatus> = {
+  UNPAID: ['PENDING', 'PARTIALLY_PAID', 'PAID'],
+  PENDING: ['UNPAID', 'PAID', 'REFUND_DUE'],
+  PARTIALLY_PAID: ['PAID', 'REFUND_DUE'],
+  PAID: ['REFUND_DUE'],
+  REFUND_DUE: ['REFUNDED'],
+  REFUNDED: [],
+};
+
 export const OrderChannel = {
   WEB: 'WEB',
   /** Set from the live session (Feature 14), never by the client. */
   TIKTOK_LIVE: 'TIKTOK_LIVE',
 } as const;
 export type OrderChannel = (typeof OrderChannel)[keyof typeof OrderChannel];
+
+/** Order statuses staff set by hand (Feature 12). The others come from the buyer or the system. */
+export const STAFF_ORDER_STATUSES = [
+  'PACKED',
+  'SHIPPED',
+  'READY_FOR_PICKUP',
+  'DELIVERED',
+  'PICKED_UP',
+  'DELIVERY_FAILED',
+  'RETURNED',
+] as const satisfies readonly OrderStatus[];
+export type StaffOrderStatus = (typeof STAFF_ORDER_STATUSES)[number];
+
+/** Money collected at delivery or pickup. MOBILE_MONEY needs the transaction reference. */
+export const CollectionMethod = { CASH: 'CASH', MOBILE_MONEY: 'MOBILE_MONEY' } as const;
+export type CollectionMethod = (typeof CollectionMethod)[keyof typeof CollectionMethod];
+
+/** How a manual refund was paid out (the reference is required). */
+export const RefundMethod = {
+  MOBILE_MONEY: 'MOBILE_MONEY',
+  CASH: 'CASH',
+  BANK_TRANSFER: 'BANK_TRANSFER',
+} as const;
+export type RefundMethod = (typeof RefundMethod)[keyof typeof RefundMethod];
+
+/** Limits on staff input. */
+export const MAX_ORDER_NOTES = 200;
+export const MAX_NOTE_LENGTH = 1000;
 
 /** Staff order numbers: W-000001. */
 export const ORDER_NUMBER_PREFIX = 'W';

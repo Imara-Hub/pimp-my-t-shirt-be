@@ -1,5 +1,10 @@
+import { checkPendingPaymentsJob } from './check-pending-payments.js';
 import { cleanupUploadsJob } from './cleanup-uploads.js';
 import { releaseExpiredHoldsJob } from './release-expired-holds.js';
 import type { Job } from './scheduler.js';
 
-export const allJobs: readonly Job[] = [cleanupUploadsJob, releaseExpiredHoldsJob];
+export const allJobs: readonly Job[] = [
+  cleanupUploadsJob,
+  releaseExpiredHoldsJob,
+  checkPendingPaymentsJob,
+];
