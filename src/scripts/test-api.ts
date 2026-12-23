@@ -8,15 +8,11 @@
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import newman from 'newman';
+import { freePort, ROOT, seedTestDb, startTestApi, startTestDb } from './test-server.js';
 
-const ROOT = join(import.meta.dirname, '..', '..');
 const DB_NAME = 'pimp_api_test';
 const COLLECTION = join(ROOT, 'postman', 'pimp-my-t-shirt.postman_collection.json');
 const ENVIRONMENT = join(ROOT, 'postman', 'local.postman_environment.example.json');
@@ -30,68 +26,6 @@ const TEST_OWNER = {
 
 function log(message: string): void {
   process.stdout.write(`[test:api] ${message}\n`);
-}
-
-function assertSafeTarget(uri: string, dbName: string): void {
-  const host = new URL(uri).hostname;
-  if (host !== '127.0.0.1' && host !== 'localhost') {
-    throw new Error(`Refusing to run: database host "${host}" is not local.`);
-  }
-  if (!dbName.endsWith('_test')) {
-    throw new Error(`Refusing to run: database "${dbName}" does not end in _test.`);
-  }
-}
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const address = srv.address();
-      srv.close(() => {
-        if (address && typeof address === 'object') resolve(address.port);
-        else reject(new Error('could not get a free port'));
-      });
-    });
-  });
-}
-
-async function waitForHealth(
-  url: string,
-  isAlive: () => boolean,
-  timeoutMs = 60_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!isAlive()) throw new Error('The server exited before it became healthy.');
-    try {
-      const res = await fetch(url);
-      if (res.status === 200) return;
-    } catch {
-      // not listening yet
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`The server was not healthy within ${timeoutMs / 1000}s.`);
-}
-
-/** Seeds the throwaway database in this process, then disconnects before the server starts. */
-async function seed(uri: string): Promise<void> {
-  process.env.MONGODB_URI = uri;
-  process.env.JWT_ACCESS_SECRET ??= 'seed-only-secret-not-used-for-tokens-000';
-  process.env.OTP_SECRET ??= 'seed-only-otp-secret-not-used-for-codes-0';
-  process.env.MOCK_PAYMENT_WEBHOOK_SECRET ??= 'seed-only-mock-payment-secret-not-used-00';
-  process.env.BCRYPT_COST = '4';
-  process.env.LOG_LEVEL = 'warn';
-  process.env.NODE_ENV = 'test';
-  process.env.STORAGE_DRIVER = 'local';
-  const { connectDb, disconnectDb } = await import('../config/db.js');
-  const { seedOwner } = await import('../modules/staff/seed.js');
-  const { ensureLockCollection } = await import('../lib/locks.js');
-  await connectDb(uri);
-  await ensureLockCollection();
-  await seedOwner(TEST_OWNER);
-  await disconnectDb();
 }
 
 /**
@@ -163,56 +97,25 @@ function runNewman(baseUrl: string): Promise<boolean> {
 
 async function main(): Promise<number> {
   log('starting a fresh in-memory MongoDB replica set');
-  const replSet = await MongoMemoryReplSet.create({
-    replSet: { count: 1, storageEngine: 'wiredTiger' },
-  });
-  const uri = replSet.getUri(DB_NAME);
-  assertSafeTarget(uri, DB_NAME);
+  const db = await startTestDb(DB_NAME);
 
   log('seeding the test OWNER');
-  await seed(uri);
+  await seedTestDb(db.uri, TEST_OWNER);
 
   const port = await freePort();
-  const baseUrl = `http://127.0.0.1:${port}`;
   const storageDir = await mkdtemp(join(tmpdir(), 'pmt-test-api-storage-'));
-  const storageEnv = await storageSettings(baseUrl, storageDir);
-  log(`starting the API on ${baseUrl}`);
-  const server = spawn(process.execPath, ['--import', 'tsx', join('src', 'server.ts')], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      NODE_ENV: 'test',
-      PORT: String(port),
-      MONGODB_URI: uri,
-      LOG_LEVEL: 'warn',
-      // Fresh secret per run; production-like cookie settings (SameSite=None; Secure).
-      JWT_ACCESS_SECRET: randomBytes(48).toString('base64url'),
-      OTP_SECRET: randomBytes(48).toString('base64url'),
-      PAYMENT_DRIVER: 'mock',
-      MOCK_PAYMENT_WEBHOOK_SECRET: randomBytes(48).toString('base64url'),
-      SMS_DRIVER: 'console',
-      BCRYPT_COST: '4',
-      COOKIE_SAMESITE: 'none',
-      COOKIE_SECURE: 'true',
-      COOKIE_DOMAIN: '',
-      ...storageEnv,
-    },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  let alive = true;
-  server.once('exit', () => {
-    alive = false;
-  });
-
+  let api: Awaited<ReturnType<typeof startTestApi>> | undefined;
   try {
-    await waitForHealth(`${baseUrl}/health`, () => alive);
+    const storageEnv = await storageSettings(`http://127.0.0.1:${port}`, storageDir);
+    log(`starting the API on port ${port}`);
+    api = await startTestApi({ uri: db.uri, port, extraEnv: storageEnv });
     log('server is healthy, running the Postman collection');
-    const passed = await runNewman(baseUrl);
+    const passed = await runNewman(api.baseUrl);
     log(passed ? 'all Postman requests passed' : 'some Postman requests FAILED');
     return passed ? 0 : 1;
   } finally {
-    if (alive) server.kill();
-    await replSet.stop();
+    if (api?.isAlive()) api.process.kill();
+    await db.stop();
     await rm(storageDir, { recursive: true, force: true });
   }
 }
