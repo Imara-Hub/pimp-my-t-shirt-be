@@ -25,6 +25,16 @@ type Payment {
   reportedCurrency: String
   createdAt: DateTime!
   settledAt: DateTime
+  "Set once the OWNER recorded giving the money back."
+  refund: PaymentRefund
+}
+
+type PaymentRefund {
+  method: RefundMethod!
+  reference: String!
+  note: String
+  by: Staff
+  at: DateTime!
 }
 
 type PaymentEdge {
@@ -68,7 +78,7 @@ extend type Order {
 }
 
 extend type Query {
-  "Payments staff must look at: money to refund, or reported with the wrong amount, currency or reference."
+  "Payments whose money must go back (paid twice, paid a closed order, wrong amount, currency or reference)."
   paymentIssues(first: Int = 20, after: String): PaymentConnection! @staff(roles: [MANAGER])
   "Orders whose money must be given back, newest first."
   refundDueOrders(first: Int = 20, after: String): RefundDueOrderConnection!

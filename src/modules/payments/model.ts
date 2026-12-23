@@ -1,6 +1,14 @@
 import mongoose, { Schema, type Types } from 'mongoose';
 import { PaymentAttemptStatus } from '../../shared/payments.js';
 
+export interface PaymentRefundRecord {
+  method: string;
+  reference: string;
+  note: string | null;
+  by: Types.ObjectId;
+  at: Date;
+}
+
 export interface PaymentRecord {
   /** Also the reference we send to the gateway. */
   _id: Types.ObjectId;
@@ -21,6 +29,8 @@ export interface PaymentRecord {
   reported: { reference: string; amount: number; currency: string } | null;
   lastCheckedAt: Date | null;
   settledAt: Date | null;
+  /** Set when the OWNER recorded giving this money back (refundDue is then false). */
+  refund: PaymentRefundRecord | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,6 +52,19 @@ const paymentSchema = new Schema<PaymentRecord>(
     },
     lastCheckedAt: { type: Date, default: null },
     settledAt: { type: Date, default: null },
+    refund: {
+      type: new Schema(
+        {
+          method: { type: String, required: true },
+          reference: { type: String, required: true },
+          note: { type: String, default: null },
+          by: { type: Schema.Types.ObjectId, required: true },
+          at: { type: Date, required: true },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
   },
   { timestamps: true, versionKey: false },
 );
@@ -57,9 +80,8 @@ paymentSchema.index(
 );
 // The job: PENDING attempts by age.
 paymentSchema.index({ status: 1, createdAt: 1 });
-// Staff: payments needing attention (two branches of one $or, newest first).
+// Staff: payments whose money must go back, newest first.
 paymentSchema.index({ refundDue: 1, _id: -1 });
-paymentSchema.index({ status: 1, _id: -1 });
 
 export const PaymentModel = mongoose.model<PaymentRecord>('Payment', paymentSchema, 'payments');
 

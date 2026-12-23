@@ -9,6 +9,7 @@ import {
 import { slugsOfProducts } from '../modules/catalogue/service.js';
 import type { ShopSettingsRecord } from '../modules/settings/model.js';
 import { getSettings } from '../modules/settings/service.js';
+import { PaymentModel, type PaymentRecord } from '../modules/payments/model.js';
 import { StaffModel, type StaffRecord } from '../modules/staff/model.js';
 
 /** A loader that fetches documents by id in one query and answers null for missing ones. */
@@ -44,6 +45,20 @@ export function createLoaders() {
       }
       return productIds.map((id) => byProduct.get(id) ?? []);
     }),
+    /** Every payment attempt of each order, newest first. */
+    paymentsByOrderId: new DataLoader<string, PaymentRecord[]>(async (orderIds) => {
+      const rows = await PaymentModel.find({
+        orderId: { $in: orderIds.map((id) => new Types.ObjectId(id)) },
+      })
+        .sort({ createdAt: -1, _id: -1 })
+        .lean<PaymentRecord[]>();
+      const byOrder = new Map<string, PaymentRecord[]>();
+      for (const row of rows) {
+        const key = row.orderId.toString();
+        byOrder.set(key, [...(byOrder.get(key) ?? []), row]);
+      }
+      return orderIds.map((id) => byOrder.get(id) ?? []);
+    }),
     /** Every slug (current and old) of each product, newest first. */
     slugsByProductId: new DataLoader<string, string[]>((ids) => slugsOfProducts(ids)),
     /** The shop settings, read at most once per request (key: "shop"). */
@@ -55,3 +70,10 @@ export function createLoaders() {
 }
 
 export type Loaders = ReturnType<typeof createLoaders>;
+
+/** Resolver for a `by: Staff` field on an embedded record that stores the staff id (notes, refunds...). */
+export const staffWho = (
+  record: { by: Types.ObjectId },
+  _args: unknown,
+  ctx: { loaders: Loaders },
+): Promise<StaffRecord | null> => ctx.loaders.staffById.load(record.by.toHexString());

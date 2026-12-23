@@ -193,3 +193,179 @@ extend type Mutation {
   "Pay on delivery: a new SMS code (60 seconds apart, at most 3)."
   resendOrderCode(publicCode: String!): PublicOrder! @public
 }
+
+# --- Feature 12: order processing ------------------------------------------------------------------
+
+"The order statuses staff set by hand. CONFIRMED and EXPIRED come from the buyer and the system; cancel with cancelOrder."
+enum StaffOrderStatus {
+  PACKED
+  SHIPPED
+  READY_FOR_PICKUP
+  DELIVERED
+  PICKED_UP
+  DELIVERY_FAILED
+  RETURNED
+}
+
+enum CollectionMethod {
+  CASH
+  MOBILE_MONEY
+}
+
+enum RefundMethod {
+  MOBILE_MONEY
+  CASH
+  BANK_TRANSFER
+}
+
+type OrderNote {
+  id: ID!
+  text: String!
+  by: Staff
+  at: DateTime!
+}
+
+type OrderCourier {
+  name: String!
+  trackingReference: String
+}
+
+"Money staff took at delivery or pickup."
+type OrderCollection {
+  id: ID!
+  amount: Int!
+  method: CollectionMethod!
+  reference: String
+  by: Staff
+  at: DateTime!
+}
+
+"Money given back to the buyer."
+type OrderRefund {
+  id: ID!
+  amount: Int!
+  method: RefundMethod!
+  reference: String!
+  note: String
+  by: Staff
+  at: DateTime!
+}
+
+"Returned shirts put back on the shelf."
+type OrderRestock {
+  variantId: ID!
+  quantity: Int!
+  by: Staff
+  at: DateTime!
+}
+
+extend type Order {
+  shippedAt: DateTime
+  "When it was delivered or picked up."
+  deliveredAt: DateTime
+  cancelledAt: DateTime
+  cancelReason: String
+  returnedAt: DateTime
+  courier: OrderCourier
+  "Internal notes, oldest first. Never shown to the buyer."
+  notes: [OrderNote!]!
+  collections: [OrderCollection!]!
+  refunds: [OrderRefund!]!
+  amountRefunded: Int!
+  "Still to pay: total minus amount paid."
+  amountDue: Int!
+  restocked: [OrderRestock!]!
+}
+
+type OrderEdge {
+  cursor: String!
+  node: Order!
+}
+
+type OrderConnection {
+  edges: [OrderEdge!]!
+  pageInfo: PageInfo!
+}
+
+input OrderFilter {
+  status: [OrderStatus!]
+  paymentStatus: [PaymentStatus!]
+  paymentMethod: PaymentMethod
+  deliveryMethod: DeliveryMethod
+  channel: OrderChannel
+  "Placed at or after (UTC)."
+  from: DateTime
+  "Placed before (UTC)."
+  to: DateTime
+  "An order number (W-000123 or 123), a public code (XXXX-XXXX) or the buyer's phone."
+  search: String
+}
+
+input OrderCourierInput {
+  name: String!
+  trackingReference: String
+}
+
+input UpdateOrderStatusInput {
+  status: StaffOrderStatus!
+  "Only with SHIPPED."
+  courier: OrderCourierInput
+}
+
+input RecordOrderPaymentInput {
+  "Whole TZS, at most what is left to pay."
+  amount: Int!
+  method: CollectionMethod!
+  "Required for mobile money: the transaction id."
+  reference: String
+}
+
+input RecordRefundInput {
+  amount: Int!
+  method: RefundMethod!
+  "The mobile-money transaction id, bank reference or receipt number."
+  reference: String!
+  note: String
+}
+
+input PaymentRefundInput {
+  method: RefundMethod!
+  reference: String!
+  note: String
+}
+
+input RestockLineInput {
+  variantId: ID!
+  quantity: Int!
+}
+
+input RestockReturnedOrderInput {
+  "Leave out to put back every shirt of the order."
+  lines: [RestockLineInput!]
+}
+
+extend type Query {
+  "Staff order list, newest first."
+  orders(first: Int = 20, after: String, filter: OrderFilter): OrderConnection!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+}
+
+extend type Mutation {
+  "Move an order along: packed, shipped, ready for pickup, delivered, picked up, delivery failed, returned."
+  updateOrderStatus(id: ID!, input: UpdateOrderStatusInput!): Order!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+  updateOrderCourier(id: ID!, input: OrderCourierInput!): Order!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+  addOrderNote(id: ID!, text: String!): Order! @staff(roles: [MANAGER, ORDER_STAFF])
+  "Cash or mobile money taken at delivery or pickup."
+  recordOrderPayment(id: ID!, input: RecordOrderPaymentInput!): Order!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+  "Releases the stock; money already paid becomes REFUND_DUE."
+  cancelOrder(id: ID!, reason: String!): Order! @staff(roles: [MANAGER])
+  "Returned shirts checked and sellable: back on the shelf."
+  restockReturnedOrder(id: ID!, input: RestockReturnedOrderInput): Order! @staff(roles: [MANAGER])
+  "Manual refund of a REFUND_DUE order, with its reference."
+  recordOrderRefund(id: ID!, input: RecordRefundInput!): Order! @staff(roles: [OWNER])
+  "Manual refund of a payment that never counted for the order (paid twice, wrong amount)."
+  recordPaymentRefund(paymentId: ID!, input: PaymentRefundInput!): Payment! @staff(roles: [OWNER])
+}

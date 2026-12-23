@@ -105,6 +105,16 @@ export const ErrorCode = {
   PAYMENT_START_FAILED: 'PAYMENT_START_FAILED',
   /** The order is already paid. */
   ALREADY_PAID: 'ALREADY_PAID',
+
+  // Feature 12: order processing
+  /** DELIVERED and PICKED_UP need the order fully paid first. */
+  NOT_FULLY_PAID: 'NOT_FULLY_PAID',
+  /** Shipping steps for a pickup order, or pickup steps for a delivered one. */
+  DELIVERY_METHOD_MISMATCH: 'DELIVERY_METHOD_MISMATCH',
+  /** More than is left to pay, or to refund. */
+  AMOUNT_TOO_HIGH: 'AMOUNT_TOO_HIGH',
+  /** No money is waiting to be refunded here. */
+  NOTHING_TO_REFUND: 'NOTHING_TO_REFUND',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

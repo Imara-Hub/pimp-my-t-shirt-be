@@ -9,7 +9,7 @@ import { maskPhone, zTzMobile } from '../../lib/phone.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { assertTransition, statusesLeadingTo } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
-import { parseInput } from '../../lib/validate.js';
+import { parseInput, toObjectId } from '../../lib/validate.js';
 import { getPayments } from '../../providers/payment/index.js';
 import {
   InvalidWebhookSignatureError,
@@ -19,7 +19,13 @@ import {
 import { PaymentMethod } from '../../shared/cart.js';
 import { ErrorCode } from '../../shared/error-codes.js';
 import { zPageArgs } from '../../shared/schemas.js';
-import { ORDER_REFERENCE_PREFIX, OrderStatus, PaymentStatus } from '../../shared/orders.js';
+import {
+  CollectionMethod,
+  ORDER_REFERENCE_PREFIX,
+  OrderStatus,
+  PaymentStatus,
+  RefundMethod,
+} from '../../shared/orders.js';
 import {
   PAYMENT_ATTEMPT_TRANSITIONS,
   PAYMENT_CHECK_AFTER_SECONDS,
@@ -29,7 +35,8 @@ import {
   PAYMENT_RETRIES_PER_IP,
   PaymentAttemptStatus,
 } from '../../shared/payments.js';
-import { OrderModel, type OrderRecord } from '../orders/model.js';
+import { recordAudit, type Actor } from '../audit/service.js';
+import { ORDER_ENTITY, OrderModel, type OrderRecord } from '../orders/model.js';
 import {
   buyerOrder,
   movePaymentStatus,
@@ -143,6 +150,7 @@ export async function startPayment(order: OrderRecord, phone?: string): Promise<
             reported: null,
             lastCheckedAt: null,
             settledAt: null,
+            refund: null,
           },
         ],
         { session },
@@ -522,17 +530,13 @@ export async function checkPendingPayments(
 
 // --- staff reads --------------------------------------------------------------------------------
 
-export function paymentsOfOrder(orderId: Types.ObjectId): Promise<PaymentRecord[]> {
-  return PaymentModel.find({ orderId }).sort({ createdAt: -1, _id: -1 }).lean<PaymentRecord[]>();
-}
-
-/** Money staff must look at: payments that must be refunded, or that did not match. Newest first. */
+/**
+ * Money staff must give back: payments flagged refundDue (paid twice, paid a closed order, or
+ * reported with the wrong amount, currency or reference). Newest first.
+ */
 export async function paymentIssues(rawArgs: unknown = {}): Promise<Connection<PaymentRecord>> {
   const args = parseInput(zPageArgs, rawArgs);
-  const rows = await PaymentModel.find({
-    $or: [{ refundDue: true }, { status: PaymentAttemptStatus.MISMATCH }],
-    ...afterCursorFilter(args.after),
-  })
+  const rows = await PaymentModel.find({ refundDue: true, ...afterCursorFilter(args.after) })
     .sort({ _id: -1 })
     .limit(args.first + 1)
     .lean<PaymentRecord[]>();
@@ -557,3 +561,269 @@ export const canRetryPayment = (order: OrderRecord, now = new Date()): boolean =
   order.paymentMethod === PaymentMethod.ONLINE &&
   order.paymentStatus === PaymentStatus.UNPAID &&
   holdActive(order, now);
+
+// --- money at handover and refunds (Feature 12) -------------------------------------------------
+
+type StaffActor = Extract<Actor, { type: 'STAFF' }>;
+
+const zReference = z.string().trim().min(3).max(100);
+
+const CollectionInput = z
+  .object({
+    amount: z.number().int().min(1).max(100_000_000),
+    method: z.enum(Object.values(CollectionMethod) as [CollectionMethod]),
+    /** Required for mobile money: the transaction id on the buyer's or the shop's phone. */
+    reference: zReference.nullish(),
+  })
+  .strict()
+  .refine((v) => v.method !== CollectionMethod.MOBILE_MONEY || !!v.reference, {
+    message: 'required for mobile money',
+    path: ['reference'],
+  });
+
+/** Order statuses where staff hand the shirts over and take the money. */
+const HANDOVER = new Set<string>([
+  OrderStatus.CONFIRMED,
+  OrderStatus.PACKED,
+  OrderStatus.SHIPPED,
+  OrderStatus.READY_FOR_PICKUP,
+  OrderStatus.DELIVERY_FAILED,
+]);
+
+/**
+ * Staff record cash or mobile money taken at delivery or pickup. Never more than is left to pay
+ * (AMOUNT_TOO_HIGH). The order becomes PARTIALLY_PAID or PAID. Conditional on the amount paid as
+ * read, so two staff recording at once cannot both count. Audited.
+ */
+export async function recordOrderPayment(
+  actor: StaffActor,
+  rawId: unknown,
+  rawInput: unknown,
+): Promise<OrderRecord> {
+  const id = toObjectId(rawId);
+  const input = parseInput(CollectionInput, rawInput);
+  return withTransaction(async (session) => {
+    const order = await OrderModel.findById(id, null, { session }).lean<OrderRecord>();
+    if (!order) throw notFound('Order');
+    if (!HANDOVER.has(order.status)) {
+      throw new AppError(ErrorCode.BAD_REQUEST, 'Money is recorded at delivery or pickup');
+    }
+    const due = order.total - order.amountPaid;
+    if (
+      order.paymentStatus !== PaymentStatus.UNPAID &&
+      order.paymentStatus !== PaymentStatus.PARTIALLY_PAID
+    ) {
+      throw new AppError(ErrorCode.ALREADY_PAID, 'Nothing is left to pay');
+    }
+    if (input.amount > due) {
+      throw new AppError(ErrorCode.AMOUNT_TOO_HIGH, 'More than is left to pay', { due });
+    }
+    const amountPaid = order.amountPaid + input.amount;
+    const collection = {
+      _id: new Types.ObjectId(),
+      amount: input.amount,
+      method: input.method,
+      reference: input.reference ?? null,
+      by: new Types.ObjectId(actor.staffId),
+      at: new Date(),
+    };
+    const pushed = await OrderModel.updateOne(
+      { _id: id, amountPaid: order.amountPaid },
+      { $push: { collections: collection } },
+      { session },
+    );
+    if (pushed.modifiedCount !== 1) {
+      throw new AppError(ErrorCode.BAD_REQUEST, 'The order changed meanwhile');
+    }
+    const to = amountPaid === order.total ? PaymentStatus.PAID : PaymentStatus.PARTIALLY_PAID;
+    const extra = { amountPaid, ...(to === PaymentStatus.PAID ? { paidAt: collection.at } : {}) };
+    if (to === order.paymentStatus) {
+      await OrderModel.updateOne({ _id: id }, { $set: extra }, { session });
+    } else {
+      await movePaymentStatus(id, to, session, extra);
+    }
+    await recordAudit(
+      {
+        actor,
+        action: 'order.payment_collected',
+        entityType: ORDER_ENTITY,
+        entityId: id,
+        before: {
+          number: order.number,
+          paymentStatus: order.paymentStatus,
+          amountPaid: order.amountPaid,
+        },
+        after: {
+          number: order.number,
+          paymentStatus: to,
+          amountPaid,
+          method: input.method,
+          reference: input.reference ?? null,
+        },
+      },
+      session,
+    );
+    return (await OrderModel.findById(id, null, { session }).lean<OrderRecord>())!;
+  });
+}
+
+const RefundInput = z
+  .object({
+    amount: z.number().int().min(1).max(100_000_000),
+    method: z.enum(Object.values(RefundMethod) as [RefundMethod]),
+    reference: zReference,
+    note: z.string().trim().min(1).max(500).nullish(),
+  })
+  .strict();
+
+/**
+ * OWNER records money given back for a REFUND_DUE order (cancelled, returned, or paid after the
+ * hold ran out with no stock). The gateway has no refund API yet, so this is a manual refund with a
+ * reference. Partial refunds add up; when everything paid is back, the order is REFUNDED (and the
+ * payments that made it so are no longer flagged). Audited.
+ */
+export async function recordOrderRefund(
+  actor: StaffActor,
+  rawId: unknown,
+  rawInput: unknown,
+): Promise<OrderRecord> {
+  const id = toObjectId(rawId);
+  const input = parseInput(RefundInput, rawInput);
+  return withTransaction(async (session) => {
+    const order = await OrderModel.findById(id, null, { session }).lean<OrderRecord>();
+    if (!order) throw notFound('Order');
+    if (order.paymentStatus !== PaymentStatus.REFUND_DUE) {
+      throw new AppError(ErrorCode.NOTHING_TO_REFUND, 'This order has no refund due');
+    }
+    const left = order.amountPaid - order.amountRefunded;
+    if (input.amount > left) {
+      throw new AppError(ErrorCode.AMOUNT_TOO_HIGH, 'More than is left to refund', { left });
+    }
+    const refund = {
+      _id: new Types.ObjectId(),
+      amount: input.amount,
+      method: input.method,
+      reference: input.reference,
+      note: input.note ?? null,
+      by: new Types.ObjectId(actor.staffId),
+      at: new Date(),
+    };
+    const amountRefunded = order.amountRefunded + input.amount;
+    const pushed = await OrderModel.updateOne(
+      { _id: id, amountRefunded: order.amountRefunded },
+      { $push: { refunds: refund }, $set: { amountRefunded } },
+      { session },
+    );
+    if (pushed.modifiedCount !== 1) {
+      throw new AppError(ErrorCode.BAD_REQUEST, 'The order changed meanwhile');
+    }
+    if (amountRefunded === order.amountPaid) {
+      await movePaymentStatus(id, PaymentStatus.REFUNDED, session);
+      await PaymentModel.updateMany(
+        {
+          orderId: id,
+          status: PaymentAttemptStatus.SUCCEEDED,
+          refundDue: true,
+          note: { $in: ORDER_REFUND_NOTES },
+        },
+        {
+          $set: {
+            refundDue: false,
+            refund: {
+              method: input.method,
+              reference: input.reference,
+              note: input.note ?? null,
+              by: refund.by,
+              at: refund.at,
+            },
+          },
+        },
+        { session },
+      );
+    }
+    await recordAudit(
+      {
+        actor,
+        action: 'order.refund',
+        entityType: ORDER_ENTITY,
+        entityId: id,
+        before: {
+          number: order.number,
+          paymentStatus: order.paymentStatus,
+          amountRefunded: order.amountRefunded,
+        },
+        after: {
+          number: order.number,
+          amount: input.amount,
+          amountRefunded,
+          method: input.method,
+          reference: input.reference,
+        },
+      },
+      session,
+    );
+    return (await OrderModel.findById(id, null, { session }).lean<OrderRecord>())!;
+  });
+}
+
+/** Attempt notes whose money is part of the order's REFUND_DUE (refunded with the order). */
+const ORDER_REFUND_NOTES = ['EXPIRED_NO_STOCK', 'ORDER_CLOSED'];
+
+const PaymentRefundInput = z
+  .object({
+    method: z.enum(Object.values(RefundMethod) as [RefundMethod]),
+    reference: zReference,
+    note: z.string().trim().min(1).max(500).nullish(),
+  })
+  .strict();
+
+/**
+ * OWNER records giving back money that never counted for the order: a second payment for a paid
+ * order, or a payment reported with the wrong amount, currency or reference. Audited.
+ */
+export async function recordPaymentRefund(
+  actor: StaffActor,
+  rawId: unknown,
+  rawInput: unknown,
+): Promise<PaymentRecord> {
+  const id = toObjectId(rawId);
+  const input = parseInput(PaymentRefundInput, rawInput);
+  return withTransaction(async (session) => {
+    const payment = await PaymentModel.findById(id, null, { session }).lean<PaymentRecord>();
+    if (!payment) throw notFound('Payment');
+    if (!payment.refundDue || ORDER_REFUND_NOTES.includes(payment.note ?? '')) {
+      // Order money (cancelled or late order) is refunded with recordOrderRefund.
+      throw new AppError(ErrorCode.NOTHING_TO_REFUND, 'Nothing to refund on this payment here');
+    }
+    const refund = {
+      method: input.method,
+      reference: input.reference,
+      note: input.note ?? null,
+      by: new Types.ObjectId(actor.staffId),
+      at: new Date(),
+    };
+    const updated = await PaymentModel.findOneAndUpdate(
+      { _id: id, refundDue: true },
+      { $set: { refundDue: false, refund } },
+      { returnDocument: 'after', session },
+    ).lean<PaymentRecord>();
+    if (!updated) throw new AppError(ErrorCode.NOTHING_TO_REFUND, 'Already refunded');
+    await recordAudit(
+      {
+        actor,
+        action: 'payment.refund',
+        entityType: 'payment',
+        entityId: id,
+        before: { refundDue: true, note: payment.note },
+        after: {
+          refundDue: false,
+          amount: payment.reported?.amount ?? payment.amount,
+          method: input.method,
+          reference: input.reference,
+        },
+      },
+      session,
+    );
+    return updated;
+  });
+}

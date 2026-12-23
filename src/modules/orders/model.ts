@@ -3,7 +3,13 @@ import { SIZES, type Size } from '../../shared/catalogue.js';
 import { DeliveryMethod } from '../../shared/delivery.js';
 import { localizedTextSchema, type LocalizedText } from '../../shared/localized.js';
 import { PaymentMethod } from '../../shared/cart.js';
-import { OrderChannel, OrderStatus, PaymentStatus } from '../../shared/orders.js';
+import {
+  CollectionMethod,
+  OrderChannel,
+  OrderStatus,
+  PaymentStatus,
+  RefundMethod,
+} from '../../shared/orders.js';
 import type { EstimatedDays } from '../delivery/model.js';
 
 /** Snapshot of a line when the order was placed (rule 3): later edits never change it. */
@@ -55,6 +61,48 @@ export interface OrderStatusChange {
   by: string;
 }
 
+export interface OrderNoteRecord {
+  _id: Types.ObjectId;
+  text: string;
+  /** Staff id. */
+  by: Types.ObjectId;
+  at: Date;
+}
+
+export interface OrderCourierRecord {
+  name: string;
+  trackingReference: string | null;
+}
+
+/** Money staff collected at delivery or pickup. */
+export interface OrderCollectionRecord {
+  _id: Types.ObjectId;
+  amount: number;
+  method: CollectionMethod;
+  reference: string | null;
+  by: Types.ObjectId;
+  at: Date;
+}
+
+/** Money given back to the buyer (recorded by the OWNER). */
+export interface OrderRefundRecord {
+  _id: Types.ObjectId;
+  amount: number;
+  method: RefundMethod;
+  reference: string;
+  note: string | null;
+  by: Types.ObjectId;
+  at: Date;
+}
+
+/** Returned shirts put back on the shelf after staff marked them sellable. */
+export interface OrderRestockRecord {
+  variantId: Types.ObjectId;
+  quantity: number;
+  by: Types.ObjectId;
+  at: Date;
+}
+
 export interface OrderRecord {
   _id: Types.ObjectId;
   /** For staff: W-000001. */
@@ -92,6 +140,17 @@ export interface OrderRecord {
   holdExpiresAt: Date;
   confirmedAt: Date | null;
   expiredAt: Date | null;
+  shippedAt: Date | null;
+  deliveredAt: Date | null;
+  cancelledAt: Date | null;
+  cancelReason: string | null;
+  returnedAt: Date | null;
+  courier: OrderCourierRecord | null;
+  notes: OrderNoteRecord[];
+  collections: OrderCollectionRecord[];
+  refunds: OrderRefundRecord[];
+  amountRefunded: number;
+  restocked: OrderRestockRecord[];
   statusHistory: OrderStatusChange[];
   createdAt: Date;
   updatedAt: Date;
@@ -179,6 +238,71 @@ const orderSchema = new Schema<OrderRecord>(
     holdExpiresAt: { type: Date, required: true },
     confirmedAt: { type: Date, default: null },
     expiredAt: { type: Date, default: null },
+    shippedAt: { type: Date, default: null },
+    deliveredAt: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
+    cancelReason: { type: String, default: null },
+    returnedAt: { type: Date, default: null },
+    courier: {
+      type: new Schema<OrderCourierRecord>(
+        {
+          name: { type: String, required: true },
+          trackingReference: { type: String, default: null },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    notes: {
+      type: [
+        new Schema<OrderNoteRecord>({
+          text: { type: String, required: true },
+          by: { type: Schema.Types.ObjectId, required: true },
+          at: { type: Date, required: true },
+        }),
+      ],
+      default: [],
+    },
+    collections: {
+      type: [
+        new Schema<OrderCollectionRecord>({
+          amount: { type: Number, required: true, min: 1 },
+          method: { type: String, enum: Object.values(CollectionMethod), required: true },
+          reference: { type: String, default: null },
+          by: { type: Schema.Types.ObjectId, required: true },
+          at: { type: Date, required: true },
+        }),
+      ],
+      default: [],
+    },
+    refunds: {
+      type: [
+        new Schema<OrderRefundRecord>({
+          amount: { type: Number, required: true, min: 1 },
+          method: { type: String, enum: Object.values(RefundMethod), required: true },
+          reference: { type: String, required: true },
+          note: { type: String, default: null },
+          by: { type: Schema.Types.ObjectId, required: true },
+          at: { type: Date, required: true },
+        }),
+      ],
+      default: [],
+    },
+    amountRefunded: { type: Number, required: true, default: 0, min: 0 },
+    restocked: {
+      type: [
+        new Schema<OrderRestockRecord>(
+          {
+            variantId: { type: Schema.Types.ObjectId, required: true },
+            quantity: { type: Number, required: true, min: 1 },
+            by: { type: Schema.Types.ObjectId, required: true },
+            at: { type: Date, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
     statusHistory: {
       type: [
         new Schema<OrderStatusChange>(
@@ -198,6 +322,11 @@ const orderSchema = new Schema<OrderRecord>(
 );
 // Staff list of orders whose money must be given back.
 orderSchema.index({ paymentStatus: 1, _id: -1 });
+// Staff order list: newest first, by status, payment method, channel or buyer phone.
+orderSchema.index({ status: 1, _id: -1 });
+orderSchema.index({ paymentMethod: 1, _id: -1 });
+orderSchema.index({ channel: 1, _id: -1 });
+orderSchema.index({ 'customer.phone': 1, _id: -1 });
 // A customer's order history, newest first.
 orderSchema.index({ customerId: 1, createdAt: -1, _id: -1 });
 
