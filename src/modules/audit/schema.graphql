@@ -1,0 +1,48 @@
+enum AuditActorType {
+  STAFF
+  SYSTEM
+}
+
+"One recorded change. Entries are never edited or deleted."
+type AuditEntry {
+  id: ID!
+  at: DateTime!
+  "e.g. settings.update, staff.create, staff.role_change, staff.disable."
+  action: String!
+  actorType: AuditActorType!
+  "Null for SYSTEM actions (e.g. seed-owner)."
+  actor: Staff
+  "The actor's role when the change was made."
+  actorRole: StaffRole
+  entityType: String!
+  entityId: String!
+  "The changed fields (dot paths) with their old values. Null for a create."
+  before: JSONObject
+  "The changed fields with their new values; the whole record for a create."
+  after: JSONObject
+  requestId: String
+}
+
+type AuditEntryEdge {
+  cursor: String!
+  node: AuditEntry!
+}
+
+type AuditEntryConnection {
+  edges: [AuditEntryEdge!]!
+  pageInfo: PageInfo!
+}
+
+extend type Query {
+  "Newest first. `from` is inclusive, `to` exclusive."
+  auditLog(
+    first: Int = 20
+    after: String
+    entityType: String
+    entityId: String
+    actorId: ID
+    action: String
+    from: DateTime
+    to: DateTime
+  ): AuditEntryConnection! @staff(roles: [OWNER, MANAGER])
+}

@@ -2,20 +2,21 @@
 
 Updated after each feature is **confirmed** by the user. See `pimp-my-tshirt-shop-backend-prompt.md` section 7 for the full feature list.
 
-**Next:** Feature 3: Audit log and shop settings
+**Next:** Feature 4: Uploads
 
 ## Finished features
 
-| #   | Feature               | Confirmed on | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --- | --------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Project setup         | 2026-12-23   | Env added: `NODE_ENV`, `PORT`, `MONGODB_URI`, `LOG_LEVEL`. TypeScript pinned to 6.0.x because typescript-eslint does not support 7 yet. `@public` / `@staff(roles)` guards are in place; `@staff` always fails with UNAUTHENTICATED until Feature 2 adds login. Deferred to Feature 18: graceful shutdown, CORS, security headers.                                                                                                                                                                                                                                 |
-| 2   | Admin login and roles | 2026-12-23   | Env added: `JWT_ACCESS_SECRET`, `ACCESS_TOKEN_TTL_SECONDS`, `REFRESH_TOKEN_TTL_DAYS`, `SESSION_MAX_AGE_DAYS`, `BCRYPT_COST`, `COOKIE_SAMESITE` (none), `COOKIE_SECURE`, `COOKIE_DOMAIN`, `SEED_OWNER_*`. Added `resetStaffPassword` (approved). Staff changes are not audited yet: Feature 3 must add audit entries to createStaff, updateStaffRole, disable/enableStaff, resetStaffPassword. Login IP limit needs `trust proxy` (Feature 18). CSRF protection for the SameSite=None cookie comes in Feature 18. Dashboard must send one refreshSession at a time. |
+| #   | Feature                     | Confirmed on | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --- | --------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Project setup               | 2026-12-23   | Env added: `NODE_ENV`, `PORT`, `MONGODB_URI`, `LOG_LEVEL`. TypeScript pinned to 6.0.x because typescript-eslint does not support 7 yet. `@public` / `@staff(roles)` guards are in place; `@staff` always fails with UNAUTHENTICATED until Feature 2 adds login. Deferred to Feature 18: graceful shutdown, CORS, security headers.                                                                                                                                                                                                                                 |
+| 2   | Admin login and roles       | 2026-12-23   | Env added: `JWT_ACCESS_SECRET`, `ACCESS_TOKEN_TTL_SECONDS`, `REFRESH_TOKEN_TTL_DAYS`, `SESSION_MAX_AGE_DAYS`, `BCRYPT_COST`, `COOKIE_SAMESITE` (none), `COOKIE_SECURE`, `COOKIE_DOMAIN`, `SEED_OWNER_*`. Added `resetStaffPassword` (approved). Staff changes are not audited yet: Feature 3 must add audit entries to createStaff, updateStaffRole, disable/enableStaff, resetStaffPassword. Login IP limit needs `trust proxy` (Feature 18). CSRF protection for the SameSite=None cookie comes in Feature 18. Dashboard must send one refreshSession at a time. |
+| 3   | Audit log and shop settings | 2026-12-23   | No new env variables. New package: `dataloader`. Audit entries are written inside the same transaction as the change; the model refuses every update and delete. Feature 2 staff changes are now audited. OWNER and MANAGER read `auditLog` (MANAGER sees actor names and emails). Logo is an https URL for now: Feature 4 switches it to an uploaded image. Contact phones must already be E.164: Feature 7 adds normalising local numbers. Feature 18: give the app's database user insert/find only on `audit_log`.                                             |
 
 ## Build order
 
 - [x] 1. Project setup
 - [x] 2. Admin login and roles
-- [ ] 3. Audit log and shop settings
+- [x] 3. Audit log and shop settings
 - [ ] 4. Uploads
 - [ ] 5. Catalogue
 - [ ] 6. Online stock
@@ -36,5 +37,6 @@ Updated after each feature is **confirmed** by the user. See `pimp-my-tshirt-sho
 ## Follow-ups
 
 - Upgrade to TypeScript 7 once typescript-eslint supports it.
-- Feature 3: audit the Feature 2 staff mutations.
-- Feature 18: `trust proxy` for real client IPs (login rate limit); CSRF protection for cookie requests.
+- Feature 4: logo upload replaces `logoUrl`.
+- Feature 7: phone normalisation for shop contact phones too.
+- Feature 18: `trust proxy` for real client IPs (login rate limit); CSRF protection for cookie requests; insert/find-only DB permissions on `audit_log`.

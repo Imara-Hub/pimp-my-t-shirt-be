@@ -18,6 +18,7 @@ import {
   setCookieHeader,
   TEST_PASSWORD,
   uniqueEmail,
+  actorOf,
 } from '../../../test/helpers/auth.js';
 
 const app = createApp();
@@ -350,7 +351,7 @@ describe('disabling and password reset end sessions immediately', () => {
     const owner = await insertStaff('OWNER');
     const staff = await insertStaff('ORDER_STAFF');
     const s = await loginAs(app, staff.email);
-    await disableStaff(owner._id.toString(), staff._id.toString());
+    await disableStaff(actorOf(owner), staff._id.toString());
     expect(errorCode(await gql(app, ME, {}, { token: s.accessToken }))).toBe('UNAUTHENTICATED');
     expect(errorCode(await gql(app, REFRESH, {}, { refreshToken: s.refreshToken }))).toBe(
       'REFRESH_TOKEN_INVALID',
@@ -361,10 +362,7 @@ describe('disabling and password reset end sessions immediately', () => {
     const owner = await insertStaff('OWNER');
     const staff = await insertStaff('MANAGER');
     const s = await loginAs(app, staff.email);
-    const { temporaryPassword } = await resetStaffPassword(
-      owner._id.toString(),
-      staff._id.toString(),
-    );
+    const { temporaryPassword } = await resetStaffPassword(actorOf(owner), staff._id.toString());
     expect(errorCode(await gql(app, ME, {}, { token: s.accessToken }))).toBe('UNAUTHENTICATED');
     expect(errorCode(await gql(app, REFRESH, {}, { refreshToken: s.refreshToken }))).toBe(
       'REFRESH_TOKEN_INVALID',

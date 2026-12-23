@@ -3,16 +3,18 @@ import { z } from 'zod';
 import { AppError } from '../../graphql/errors.js';
 import { touchLock } from '../../lib/locks.js';
 import { logger } from '../../lib/logger.js';
+import { isDuplicateKeyError } from '../../lib/mongo-errors.js';
 import { generateTemporaryPassword, hashPassword } from '../../lib/password.js';
-import { decodeCursor, encodeCursor, type Connection } from '../../lib/pagination.js';
+import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
 import { withTransaction } from '../../lib/transactions.js';
 import { parseInput } from '../../lib/validate.js';
 import { ErrorCode } from '../../shared/error-codes.js';
 import { StaffRole, StaffStatus } from '../../shared/roles.js';
 import { zEmail, zObjectId, zPageArgs, zStaffRole, zStaffStatus } from '../../shared/schemas.js';
+import { auditSnapshot, recordAudit, recordChange, type Actor } from '../audit/service.js';
 import { RevokeReason } from '../auth/model.js';
 import { revokeAllSessions } from '../auth/service.js';
-import { OWNERS_LOCK, StaffModel, toStaffRecord, type StaffRecord } from './model.js';
+import { OWNERS_LOCK, STAFF_ENTITY, StaffModel, toStaffRecord, type StaffRecord } from './model.js';
 
 const CreateStaffInput = z.object({
   email: zEmail,
@@ -36,57 +38,83 @@ function toObjectId(id: unknown, field = 'id'): Types.ObjectId {
 
 const notFound = () => new AppError(ErrorCode.NOT_FOUND, 'Staff member not found');
 
+const logActor = (actor: Actor) => (actor.type === 'STAFF' ? actor.staffId : 'system');
+
 export async function listStaff(rawArgs: unknown): Promise<Connection<StaffRecord>> {
   const args = parseInput(ListStaffArgs, rawArgs);
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = afterCursorFilter(args.after);
   if (args.role) filter.role = args.role;
   if (args.status) filter.status = args.status;
-  if (args.after) filter._id = { $lt: decodeCursor(args.after) };
-
   const rows = await StaffModel.find(filter)
     .sort({ _id: -1 })
     .limit(args.first + 1)
     .lean<StaffRecord[]>();
-  const page = rows.slice(0, args.first);
-  return {
-    edges: page.map((node) => ({ cursor: encodeCursor(node._id), node })),
-    pageInfo: {
-      hasNextPage: rows.length > args.first,
-      endCursor: page.length ? encodeCursor(page[page.length - 1]!._id) : null,
-    },
-  };
+  return toConnection(rows, args.first);
 }
 
 export async function getStaff(id: unknown): Promise<StaffRecord | null> {
   return StaffModel.findById(toObjectId(id)).lean<StaffRecord>();
 }
 
-/** OWNER creates an account. The temporary password is returned once and must be changed at first login. */
-export async function createStaff(
-  actorId: string,
-  rawInput: unknown,
-): Promise<StaffWithTemporaryPassword> {
-  const input = parseInput(CreateStaffInput, rawInput);
-  const temporaryPassword = generateTemporaryPassword();
-  const passwordHash = await hashPassword(temporaryPassword);
+/**
+ * Inserts a staff member and its "staff.create" audit entry in one transaction. Used by createStaff
+ * and by seed-owner (with the SYSTEM actor).
+ */
+export async function insertStaffAudited(
+  actor: Actor,
+  fields: Pick<StaffRecord, 'email' | 'name' | 'role' | 'mustChangePassword'> & {
+    passwordHash: string;
+  },
+): Promise<StaffRecord> {
   try {
-    const [created] = await StaffModel.create([
-      {
-        ...input,
-        passwordHash,
-        mustChangePassword: true,
-        createdBy: new Types.ObjectId(actorId),
-      },
-    ]);
-    const staff = toStaffRecord(created!);
-    logger.info({ actorId, staffId: staff._id.toString(), role: staff.role }, 'staff created');
-    return { staff, temporaryPassword };
+    return await withTransaction(async (session) => {
+      const [created] = await StaffModel.create(
+        [
+          {
+            ...fields,
+            createdBy: actor.type === 'STAFF' ? new Types.ObjectId(actor.staffId) : null,
+          },
+        ],
+        { session },
+      );
+      const staff = toStaffRecord(created!);
+      await recordAudit(
+        {
+          actor,
+          action: 'staff.create',
+          entityType: STAFF_ENTITY,
+          entityId: staff._id,
+          after: auditSnapshot(staff),
+        },
+        session,
+      );
+      return staff;
+    });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) {
+    if (isDuplicateKeyError(err)) {
       throw new AppError(ErrorCode.EMAIL_TAKEN, 'A staff member with this email already exists');
     }
     throw err;
   }
+}
+
+/** OWNER creates an account. The temporary password is returned once and must be changed at first login. */
+export async function createStaff(
+  actor: Actor,
+  rawInput: unknown,
+): Promise<StaffWithTemporaryPassword> {
+  const input = parseInput(CreateStaffInput, rawInput);
+  const temporaryPassword = generateTemporaryPassword();
+  const staff = await insertStaffAudited(actor, {
+    ...input,
+    passwordHash: await hashPassword(temporaryPassword),
+    mustChangePassword: true,
+  });
+  logger.info(
+    { actorId: logActor(actor), staffId: staff._id.toString(), role: staff.role },
+    'staff created',
+  );
+  return { staff, temporaryPassword };
 }
 
 /** Throws LAST_OWNER when the transaction's changes would leave no active OWNER. */
@@ -100,67 +128,87 @@ async function assertAnActiveOwnerRemains(session: ClientSession): Promise<void>
   }
 }
 
+interface StaffUpdate {
+  action: string;
+  update: Record<string, unknown>;
+  /** Holds the owners lock and checks an active OWNER remains (role and status changes). */
+  guardOwners?: boolean;
+  revokeReason?: RevokeReason;
+}
+
 /**
- * Applies an update to one staff member in a transaction that also holds the owners lock, so two
- * OWNERs disabling or demoting each other at the same moment cannot both succeed.
+ * Updates one staff member and writes the audit entry in the same transaction. With guardOwners,
+ * the owners lock makes two OWNERs disabling or demoting each other at once unable to both succeed.
  */
-async function updateGuardingOwners(
+async function updateStaffAudited(
+  actor: Actor,
   id: Types.ObjectId,
-  update: Record<string, unknown>,
-  revokeReason?: RevokeReason,
+  change: StaffUpdate,
 ): Promise<StaffRecord> {
   return withTransaction(async (session) => {
-    await touchLock(OWNERS_LOCK, session);
-    const updated = await StaffModel.findOneAndUpdate({ _id: id }, update, {
+    if (change.guardOwners) await touchLock(OWNERS_LOCK, session);
+    const before = await StaffModel.findById(id, null, { session }).lean<StaffRecord>();
+    if (!before) throw notFound();
+    const after = await StaffModel.findOneAndUpdate({ _id: id }, change.update, {
       session,
       new: true,
     }).lean<StaffRecord>();
-    if (!updated) throw notFound();
-    await assertAnActiveOwnerRemains(session);
-    if (revokeReason) await revokeAllSessions(id, revokeReason, session);
-    return updated;
+    if (!after) throw notFound();
+    if (change.guardOwners) await assertAnActiveOwnerRemains(session);
+    if (change.revokeReason) await revokeAllSessions(id, change.revokeReason, session);
+    await recordChange(
+      { actor, action: change.action, entityType: STAFF_ENTITY, entityId: id, before, after },
+      session,
+    );
+    return after;
   });
 }
 
 export async function updateStaffRole(
-  actorId: string,
+  actor: Actor,
   id: unknown,
   role: unknown,
 ): Promise<StaffRecord> {
   const staffId = toObjectId(id);
   const newRole = parseInput(z.object({ role: zStaffRole }), { role }).role;
-  const updated = await updateGuardingOwners(staffId, { $set: { role: newRole } });
-  logger.info({ actorId, staffId: staffId.toString(), role: newRole }, 'staff role changed');
+  const updated = await updateStaffAudited(actor, staffId, {
+    action: 'staff.role_change',
+    update: { $set: { role: newRole } },
+    guardOwners: true,
+  });
+  logger.info(
+    { actorId: logActor(actor), staffId: staffId.toString(), role: newRole },
+    'staff role changed',
+  );
   return updated;
 }
 
 /** Disables an account and ends all its sessions immediately. */
-export async function disableStaff(actorId: string, id: unknown): Promise<StaffRecord> {
+export async function disableStaff(actor: Actor, id: unknown): Promise<StaffRecord> {
   const staffId = toObjectId(id);
-  const updated = await updateGuardingOwners(
-    staffId,
-    { $set: { status: StaffStatus.DISABLED }, $inc: { tokenVersion: 1 } },
-    RevokeReason.STAFF_DISABLED,
-  );
-  logger.info({ actorId, staffId: staffId.toString() }, 'staff disabled');
+  const updated = await updateStaffAudited(actor, staffId, {
+    action: 'staff.disable',
+    update: { $set: { status: StaffStatus.DISABLED }, $inc: { tokenVersion: 1 } },
+    guardOwners: true,
+    revokeReason: RevokeReason.STAFF_DISABLED,
+  });
+  logger.info({ actorId: logActor(actor), staffId: staffId.toString() }, 'staff disabled');
   return updated;
 }
 
-export async function enableStaff(actorId: string, id: unknown): Promise<StaffRecord> {
+export async function enableStaff(actor: Actor, id: unknown): Promise<StaffRecord> {
   const staffId = toObjectId(id);
-  const updated = await StaffModel.findOneAndUpdate(
-    { _id: staffId },
-    { $set: { status: StaffStatus.ACTIVE } },
-    { new: true },
-  ).lean<StaffRecord>();
-  if (!updated) throw notFound();
-  logger.info({ actorId, staffId: staffId.toString() }, 'staff enabled');
+  const updated = await updateStaffAudited(actor, staffId, {
+    action: 'staff.enable',
+    update: { $set: { status: StaffStatus.ACTIVE } },
+  });
+  logger.info({ actorId: logActor(actor), staffId: staffId.toString() }, 'staff enabled');
   return updated;
 }
 
 /** OWNER issues a new temporary password (forgotten password). Ends all that person's sessions. */
 export async function resetStaffPassword(
-  actorId: string,
+  actor: Actor,
   id: unknown,
 ): Promise<StaffWithTemporaryPassword> {
   const staffId = toObjectId(id);
@@ -177,8 +225,19 @@ export async function resetStaffPassword(
     ).lean<StaffRecord>();
     if (!updated) throw notFound();
     await revokeAllSessions(staffId, RevokeReason.PASSWORD_RESET, session);
+    // Always recorded, even if the password was already pending: no password data is stored.
+    await recordAudit(
+      {
+        actor,
+        action: 'staff.password_reset',
+        entityType: STAFF_ENTITY,
+        entityId: staffId,
+        after: { mustChangePassword: true },
+      },
+      session,
+    );
     return updated;
   });
-  logger.info({ actorId, staffId: staffId.toString() }, 'staff password reset');
+  logger.info({ actorId: logActor(actor), staffId: staffId.toString() }, 'staff password reset');
   return { staff, temporaryPassword };
 }

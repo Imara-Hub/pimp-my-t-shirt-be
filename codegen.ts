@@ -10,9 +10,12 @@ const config: CodegenConfig = {
         useTypeImports: true,
         useIndexSignature: true,
         enumsAsTypes: true,
-        scalars: { DateTime: 'Date' },
+        scalars: { DateTime: 'Date', JSONObject: 'Record<string, unknown>' },
         mappers: {
           Staff: '../../modules/staff/model.js#StaffRecord',
+          AuditEntry: '../../modules/audit/model.js#AuditEntryRecord',
+          ShopSettings: '../../modules/settings/model.js#ShopSettingsRecord',
+          ShopInfo: '../../modules/settings/model.js#ShopSettingsRecord',
         },
       },
     },

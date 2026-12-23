@@ -17,7 +17,14 @@ import { parseInput } from '../../lib/validate.js';
 import { ErrorCode } from '../../shared/error-codes.js';
 import { StaffStatus } from '../../shared/roles.js';
 import { isObjectIdHex, zEmail } from '../../shared/schemas.js';
-import { StaffModel, toStaffRecord, type StaffDoc, type StaffRecord } from '../staff/model.js';
+import { recordAudit, type Actor } from '../audit/service.js';
+import {
+  STAFF_ENTITY,
+  StaffModel,
+  toStaffRecord,
+  type StaffDoc,
+  type StaffRecord,
+} from '../staff/model.js';
 import { RefreshSessionModel, RevokeReason, type RefreshSessionDoc } from './model.js';
 import { hashRefreshToken, newRefreshToken, signAccessToken, verifyAccessToken } from './tokens.js';
 
@@ -227,11 +234,12 @@ export async function revokeAllSessions(
  * revoked) and returns a fresh session for this one.
  */
 export async function changePassword(
-  staffId: string,
+  actor: Extract<Actor, { type: 'STAFF' }>,
   rawInput: unknown,
   meta: ClientMeta,
 ): Promise<IssuedSession> {
   const input = parseInput(ChangePasswordInput, rawInput);
+  const { staffId } = actor;
 
   const staff = await StaffModel.findById(staffId).select('+passwordHash').lean<StaffDoc>();
   if (!staff || staff.status !== StaffStatus.ACTIVE) {
@@ -265,6 +273,17 @@ export async function changePassword(
     ).lean<StaffRecord>();
     if (!updated) throw new AppError(ErrorCode.UNAUTHENTICATED, 'Login required');
     await revokeAllSessions(updated._id, RevokeReason.PASSWORD_CHANGED, session);
+    await recordAudit(
+      {
+        actor,
+        action: 'staff.password_change',
+        entityType: STAFF_ENTITY,
+        entityId: updated._id,
+        before: { mustChangePassword: staff.mustChangePassword },
+        after: { mustChangePassword: false },
+      },
+      session,
+    );
     return startSession(updated, meta, { session });
   });
   logger.info({ staffId }, 'staff changed password');

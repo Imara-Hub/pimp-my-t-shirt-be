@@ -22,3 +22,28 @@ export function decodeCursor(cursor: string): Types.ObjectId {
   }
   return new Types.ObjectId(hex);
 }
+
+/** Filter for "items after this cursor" in a newest-first (_id descending) list. */
+export function afterCursorFilter(after: string | null | undefined): {
+  _id?: { $lt: Types.ObjectId };
+} {
+  return after ? { _id: { $lt: decodeCursor(after) } } : {};
+}
+
+/**
+ * Builds a connection from rows fetched newest first with `limit(first + 1)`: the extra row only
+ * tells whether there is another page.
+ */
+export function toConnection<T extends { _id: Types.ObjectId }>(
+  rows: T[],
+  first: number,
+): Connection<T> {
+  const page = rows.slice(0, first);
+  return {
+    edges: page.map((node) => ({ cursor: encodeCursor(node._id), node })),
+    pageInfo: {
+      hasNextPage: rows.length > first,
+      endCursor: page.length ? encodeCursor(page[page.length - 1]!._id) : null,
+    },
+  };
+}

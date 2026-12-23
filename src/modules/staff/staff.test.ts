@@ -5,8 +5,8 @@ import { StaffModel } from './model.js';
 import { seedOwner } from './seed.js';
 import * as staffService from './service.js';
 import { connectTestDb, disconnectTestDb, resetRateLimits } from '../../../test/helpers/db.js';
-import { gql } from '../../../test/helpers/graphql.js';
-import { insertStaff, loginAs, uniqueEmail } from '../../../test/helpers/auth.js';
+import { fieldsOf, gql } from '../../../test/helpers/graphql.js';
+import { actorOf, insertStaff, loginAs, uniqueEmail } from '../../../test/helpers/auth.js';
 
 const app = createApp();
 
@@ -16,10 +16,6 @@ beforeEach(async () => {
   await StaffModel.deleteMany({});
   await resetRateLimits();
 });
-
-const fieldsOf = (err: unknown) =>
-  (err as { extensions: { details: { fields: Record<string, string> } } }).extensions.details
-    .fields;
 
 const CREATE = `mutation Create($input: CreateStaffInput!) {
   createStaff(input: $input) { temporaryPassword staff { id email name role status mustChangePassword } }
@@ -59,7 +55,7 @@ describe('createStaff', () => {
     const owner = await insertStaff('OWNER');
     const existing = await insertStaff('MANAGER');
     await expect(
-      staffService.createStaff(owner._id.toString(), {
+      staffService.createStaff(actorOf(owner), {
         email: existing.email.toUpperCase(),
         name: 'X',
         role: 'MANAGER',
@@ -70,7 +66,7 @@ describe('createStaff', () => {
   it('BAD_USER_INPUT for a bad email or empty name', async () => {
     const owner = await insertStaff('OWNER');
     const err = await staffService
-      .createStaff(owner._id.toString(), { email: 'nope', name: '', role: 'MANAGER' })
+      .createStaff(actorOf(owner), { email: 'nope', name: '', role: 'MANAGER' })
       .catch((e: unknown) => e);
     expect(err).toMatchObject({ code: 'BAD_USER_INPUT' });
     expect(Object.keys(fieldsOf(err)).sort()).toEqual(['email', 'name']);
@@ -139,21 +135,17 @@ describe('roles, disabling and enabling', () => {
   it('updateStaffRole changes the role', async () => {
     const owner = await insertStaff('OWNER');
     const s = await insertStaff('ORDER_STAFF');
-    const updated = await staffService.updateStaffRole(
-      owner._id.toString(),
-      s._id.toString(),
-      'MANAGER',
-    );
+    const updated = await staffService.updateStaffRole(actorOf(owner), s._id.toString(), 'MANAGER');
     expect(updated.role).toBe('MANAGER');
   });
 
   it('disable then enable', async () => {
     const owner = await insertStaff('OWNER');
     const s = await insertStaff('MANAGER');
-    expect((await staffService.disableStaff(owner._id.toString(), s._id.toString())).status).toBe(
+    expect((await staffService.disableStaff(actorOf(owner), s._id.toString())).status).toBe(
       'DISABLED',
     );
-    const enabled = await staffService.enableStaff(owner._id.toString(), s._id.toString());
+    const enabled = await staffService.enableStaff(actorOf(owner), s._id.toString());
     expect(enabled.status).toBe('ACTIVE');
     await expect(loginAs(app, s.email)).resolves.toBeDefined();
   });
@@ -161,7 +153,7 @@ describe('roles, disabling and enabling', () => {
   it('NOT_FOUND for an unknown staff id', async () => {
     const owner = await insertStaff('OWNER');
     await expect(
-      staffService.disableStaff(owner._id.toString(), '64b000000000000000000000'),
+      staffService.disableStaff(actorOf(owner), '64b000000000000000000000'),
     ).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
@@ -173,12 +165,12 @@ describe('the last active OWNER', () => {
     const owner = await insertStaff('OWNER');
     await insertStaff('OWNER', { status: 'DISABLED' }); // a disabled owner does not count
     await expect(
-      staffService.disableStaff(owner._id.toString(), owner._id.toString()),
+      staffService.disableStaff(actorOf(owner), owner._id.toString()),
     ).rejects.toMatchObject({
       code: 'LAST_OWNER',
     });
     await expect(
-      staffService.updateStaffRole(owner._id.toString(), owner._id.toString(), 'MANAGER'),
+      staffService.updateStaffRole(actorOf(owner), owner._id.toString(), 'MANAGER'),
     ).rejects.toMatchObject({ code: 'LAST_OWNER' });
     const stored = await StaffModel.findById(owner._id).lean();
     expect(stored).toMatchObject({ role: 'OWNER', status: 'ACTIVE' });
@@ -188,7 +180,7 @@ describe('the last active OWNER', () => {
     const a = await insertStaff('OWNER');
     const b = await insertStaff('OWNER');
     await expect(
-      staffService.updateStaffRole(a._id.toString(), b._id.toString(), 'MANAGER'),
+      staffService.updateStaffRole(actorOf(a), b._id.toString(), 'MANAGER'),
     ).resolves.toMatchObject({
       role: 'MANAGER',
     });
@@ -200,8 +192,8 @@ describe('the last active OWNER', () => {
       const a = await insertStaff('OWNER');
       const b = await insertStaff('OWNER');
       const results = await Promise.allSettled([
-        staffService.disableStaff(a._id.toString(), b._id.toString()),
-        staffService.disableStaff(b._id.toString(), a._id.toString()),
+        staffService.disableStaff(actorOf(a), b._id.toString()),
+        staffService.disableStaff(actorOf(b), a._id.toString()),
       ]);
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
       const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
@@ -214,7 +206,7 @@ describe('the last active OWNER', () => {
     const owners = await Promise.all([1, 2, 3].map(() => insertStaff('OWNER')));
     await Promise.allSettled(
       owners.map((o) =>
-        staffService.updateStaffRole(owners[0]!._id.toString(), o._id.toString(), 'MANAGER'),
+        staffService.updateStaffRole(actorOf(owners[0]!), o._id.toString(), 'MANAGER'),
       ),
     );
     expect(await StaffModel.countDocuments({ role: 'OWNER', status: 'ACTIVE' })).toBe(1);

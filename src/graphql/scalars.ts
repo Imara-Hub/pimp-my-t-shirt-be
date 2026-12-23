@@ -1,3 +1,3 @@
-import { DateTimeResolver } from 'graphql-scalars';
+import { DateTimeResolver, JSONObjectResolver } from 'graphql-scalars';
 
-export const scalarResolvers = { DateTime: DateTimeResolver };
+export const scalarResolvers = { DateTime: DateTimeResolver, JSONObject: JSONObjectResolver };

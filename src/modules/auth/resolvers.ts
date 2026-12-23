@@ -1,7 +1,7 @@
 import type { GraphQLContext } from '../../graphql/context.js';
 import { AppError } from '../../graphql/errors.js';
 import type { Resolvers } from '../../graphql/generated/resolvers-types.js';
-import { requireStaff } from '../../graphql/require-staff.js';
+import { actorFrom, requireStaff } from '../../graphql/require-staff.js';
 import { ErrorCode } from '../../shared/error-codes.js';
 import { StaffModel, type StaffRecord } from '../staff/model.js';
 import * as authService from './service.js';
@@ -47,6 +47,6 @@ export const authResolvers: Resolvers = {
       return true;
     },
     changePassword: async (_parent, { input }, ctx) =>
-      respond(ctx, await authService.changePassword(requireStaff(ctx).id, input, meta(ctx))),
+      respond(ctx, await authService.changePassword(actorFrom(ctx), input, meta(ctx))),
   },
 };

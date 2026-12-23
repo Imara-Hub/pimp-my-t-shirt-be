@@ -79,6 +79,20 @@ postman/      Postman collection and example environment
   There is always at least one active OWNER (`LAST_OWNER`).
 - Login is limited to 5 failures per email and 20 per IP in 15 minutes (`TOO_MANY_REQUESTS`).
 
+### Audit log and shop settings
+
+- **Audit:** every change to prices, stock, staff, settings, refunds and cancellations calls
+  `recordAudit` / `recordChange` (`src/modules/audit/service.ts`) **inside the same transaction** as the
+  change, so neither can exist without the other. An entry holds who (staff id and role at the time, or
+  `SYSTEM`), the action (e.g. `settings.update`), the entity, only the changed fields before and after,
+  the time (UTC) and the request id. Password hashes and token versions are never recorded.
+- Entries are never edited or deleted: there is no API for it, and the model refuses every update,
+  replace and delete. OWNER and MANAGER read them with `auditLog` (filters: entity, actor, action, dates).
+- **Settings:** one document, created with the defaults on first read: hold time 10 minutes, deposit
+  50%, pay on delivery on with no maximum. The public `shop` query returns only name, logo, contacts and
+  pickup address. All staff can read `shopSettings`; only OWNER can `updateShopSettings` (send only the
+  fields to change; `null` clears an optional one).
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

@@ -36,3 +36,12 @@ export async function gql<T = Record<string, unknown>>(
 
 export const errorCode = (res: GraphQLResponse<unknown>): unknown =>
   res.body.errors?.[0]?.extensions?.code;
+
+/** The per-field messages of a BAD_USER_INPUT error (thrown by a service or returned by GraphQL). */
+export function fieldsOf(err: unknown): Record<string, string> {
+  const e = err as {
+    extensions?: { details?: { fields?: Record<string, string> } };
+    details?: { fields?: Record<string, string> };
+  };
+  return e.extensions?.details?.fields ?? e.details?.fields ?? {};
+}

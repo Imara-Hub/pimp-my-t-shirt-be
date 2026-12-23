@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { getEnv } from '../config/env.js';
 import { logger, type Logger } from '../lib/logger.js';
+import { createLoaders, type Loaders } from './loaders.js';
 import { currentRequestId, resolveRequestId } from '../lib/request-context.js';
 import { REFRESH_COOKIE, refreshCookieOptions } from '../modules/auth/cookies.js';
 import { resolvePrincipal } from '../modules/auth/service.js';
@@ -29,6 +30,7 @@ export interface GraphQLContext {
   /** Why `staff` is null although a token was sent; lets guards answer TOKEN_EXPIRED. */
   authError: 'TOKEN_EXPIRED' | 'INVALID_TOKEN' | null;
   http: HttpAccess;
+  loaders: Loaders;
 }
 
 const noHttp: HttpAccess = {
@@ -68,5 +70,6 @@ export async function buildContext(
     staff: principal,
     authError: error,
     http: options.req && options.res ? httpAccess(options.req, options.res) : noHttp,
+    loaders: createLoaders(),
   };
 }

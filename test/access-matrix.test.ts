@@ -79,6 +79,19 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER'],
     source: `mutation { resetStaffPassword(id: "${UNKNOWN_ID}") { temporaryPassword } }`,
   },
+  { field: 'Query.shop', roles: [], source: '{ shop { name { sw en } } }' },
+  { field: 'Query.shopSettings', roles: ALL, source: '{ shopSettings { holdMinutes } }' },
+  {
+    field: 'Mutation.updateShopSettings',
+    roles: ['OWNER'],
+    // Invalid on purpose, so OWNER gets BAD_USER_INPUT and nothing changes.
+    source: 'mutation { updateShopSettings(input: { depositPercent: 150 }) { depositPercent } }',
+  },
+  {
+    field: 'Query.auditLog',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ auditLog { edges { node { action actor { id } } } } }',
+  },
 ];
 
 let schema: GraphQLSchema;

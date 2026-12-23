@@ -1,0 +1,63 @@
+type ShopContacts {
+  "E.164, e.g. +255712345678."
+  phone: String
+  whatsapp: String
+  email: String
+  "Handle without @."
+  instagram: String
+  tiktok: String
+}
+
+"What the storefront shows about the shop."
+type ShopInfo {
+  name: LocalizedText!
+  logoUrl: String
+  contacts: ShopContacts!
+  pickupAddress: LocalizedText
+}
+
+"All shop settings (staff only)."
+type ShopSettings {
+  name: LocalizedText!
+  logoUrl: String
+  contacts: ShopContacts!
+  pickupAddress: LocalizedText
+  "Minutes an order holds stock while waiting for payment or SMS confirmation."
+  holdMinutes: Int!
+  "Deposit for custom orders, whole percent."
+  depositPercent: Int!
+  payOnDeliveryEnabled: Boolean!
+  "Largest order total in TZS allowed with pay on delivery. Null means no limit."
+  payOnDeliveryMaxAmount: Int
+  updatedAt: DateTime!
+}
+
+input ShopContactsInput {
+  phone: String
+  whatsapp: String
+  email: String
+  instagram: String
+  tiktok: String
+}
+
+"Leave a field out to keep it. Send null to clear logoUrl, pickupAddress, a contact or payOnDeliveryMaxAmount."
+input UpdateShopSettingsInput {
+  name: LocalizedTextInput
+  logoUrl: String
+  contacts: ShopContactsInput
+  pickupAddress: LocalizedTextInput
+  holdMinutes: Int
+  depositPercent: Int
+  payOnDeliveryEnabled: Boolean
+  payOnDeliveryMaxAmount: Int
+}
+
+extend type Query {
+  shop: ShopInfo! @public
+  shopSettings: ShopSettings! @staff(roles: [OWNER, MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+}
+
+type Mutation {
+  "Audited as settings.update with the changed fields before and after."
+  updateShopSettings(input: UpdateShopSettingsInput!): ShopSettings! @staff(roles: [OWNER])
+}

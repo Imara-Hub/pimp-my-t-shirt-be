@@ -58,5 +58,8 @@ export function toStaffRecord(doc: StaffDoc | { toObject(): StaffDoc }): StaffRe
   return record;
 }
 
+/** entityType of staff audit entries. */
+export const STAFF_ENTITY = 'Staff';
+
 /** Lock name for every change that could affect the set of active OWNERs. */
 export const OWNERS_LOCK = 'staff:active-owners';

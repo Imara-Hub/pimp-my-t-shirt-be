@@ -16,6 +16,20 @@ directive @staff(
 
 scalar DateTime
 
+"A JSON object, used for audit before/after values."
+scalar JSONObject
+
+"Customer-facing text in Swahili (default) and English."
+type LocalizedText {
+  sw: String!
+  en: String!
+}
+
+input LocalizedTextInput {
+  sw: String!
+  en: String!
+}
+
 enum StaffRole {
   OWNER
   MANAGER

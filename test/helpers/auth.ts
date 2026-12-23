@@ -1,3 +1,4 @@
+import type { StaffActor } from '../../src/graphql/require-staff.js';
 import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { hashPassword } from '../../src/lib/password.js';
@@ -78,4 +79,9 @@ export async function loginAs(
     refreshToken: refreshCookieFrom(res)!,
     res,
   };
+}
+
+/** A staff record as the actor of a service call (what resolvers build from the request). */
+export function actorOf(staff: { _id: { toString(): string }; role: StaffRole }): StaffActor {
+  return { type: 'STAFF', staffId: staff._id.toString(), role: staff.role, requestId: null };
 }
