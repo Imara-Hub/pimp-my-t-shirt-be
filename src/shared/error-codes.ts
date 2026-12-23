@@ -143,6 +143,14 @@ export const ErrorCode = {
   NOT_PRINTED: 'NOT_PRINTED',
   /** The chosen shirt (size or colour) is not for sale (details: sizes). */
   SHIRT_UNAVAILABLE: 'SHIRT_UNAVAILABLE',
+
+  // Feature 16: discount codes
+  /** The code cannot be used now (details: reason, a DiscountRefusal; minOrderAmount when below it). */
+  DISCOUNT_UNAVAILABLE: 'DISCOUNT_UNAVAILABLE',
+  /** This phone number already used the code as often as allowed (details: max). */
+  DISCOUNT_LIMIT_REACHED: 'DISCOUNT_LIMIT_REACHED',
+  /** Another discount already has this code. */
+  DISCOUNT_CODE_TAKEN: 'DISCOUNT_CODE_TAKEN',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

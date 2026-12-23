@@ -352,6 +352,24 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
 - `rejectCustomOrder` before payment; `cancelCustomOrder` also cancels its order (paid money becomes
   `REFUND_DUE`). Print operators do not see the buyer's phone or email.
 
+### Discount codes
+
+- Staff (OWNER, MANAGER) `createDiscountCode` / `updateDiscountCode` (audited): `PERCENT` (1-100,
+  rounded down to whole shillings) or `FIXED` (never more than the items), optional start and end,
+  minimum order, total uses and uses per phone, active switch. Codes are stored upper case.
+- The buyer calls `setCartDiscount(token, code)` (null removes it; limited per IP against guessing).
+  A code that cannot be used is refused with `DISCOUNT_UNAVAILABLE` and `details.reason`
+  (`NOT_FOUND`, `INACTIVE`, `NOT_STARTED`, `ENDED`, `USED_UP`, `BELOW_MINIMUM`, `NOT_FOR_LIVE`).
+- Every quote checks the code again: `discount` comes off the items (not the delivery fee); free
+  delivery and the pay-on-delivery maximum look at the items after the discount. A code that stops
+  working becomes a `DISCOUNT_UNAVAILABLE` cart issue, so checkout waits until it is removed.
+- Live prices are not discounted unless the session's `discountsAllowed` is on (default off); in a
+  mixed cart only the normal-price items are. The minimum counts every item.
+- Checkout counts the use in its transaction with conditional updates, so parallel orders never pass
+  `maxUses` or `maxUsesPerPhone` (`DISCOUNT_LIMIT_REACHED`). The order keeps `discount` and
+  `discountCode`. Expired and cancelled orders give their use back; a payment after expiry takes it
+  again.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

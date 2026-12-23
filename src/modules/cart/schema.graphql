@@ -28,6 +28,8 @@ type CartIssue {
   unitPrice: Int
   "Only for NOT_ENOUGH_STOCK."
   quantityLeft: Int
+  "Only for DISCOUNT_UNAVAILABLE: why."
+  discountRefusal: DiscountRefusal
 }
 
 type CartLine {
@@ -55,6 +57,10 @@ type CartQuote {
   itemCount: Int!
   "Items for sale, at today's prices (TZS)."
   subtotal: Int!
+  "Taken off by the discount code (0 without one or when it cannot be used)."
+  discount: Int!
+  "The code on the cart; it applies when discount > 0."
+  discountCode: String
   "Null until a delivery option is chosen, or when it is no longer available."
   delivery: DeliveryQuote
   total: Int!

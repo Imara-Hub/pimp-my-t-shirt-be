@@ -1,3 +1,14 @@
+import {
+  DISCOUNT_LIMIT_WINDOW_SECONDS,
+  DISCOUNT_TRIES_PER_IP,
+  type DiscountRefusal,
+} from '../../shared/discounts.js';
+import {
+  checkDiscount,
+  parseDiscountCode,
+  refusalError,
+  type DiscountItems,
+} from '../discounts/service.js';
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import type { RequestMeta } from '../../graphql/context.js';
@@ -40,6 +51,13 @@ export const cartLimits = {
     'cart_write_ip',
     CART_WRITES_PER_IP,
     CART_LIMIT_WINDOW_SECONDS,
+    TOO_MANY,
+  ),
+  /** Discount codes tried, so codes cannot be guessed. */
+  discountTriesByIp: new AttemptLimiter(
+    'cart_discount_ip',
+    DISCOUNT_TRIES_PER_IP,
+    DISCOUNT_LIMIT_WINDOW_SECONDS,
     TOO_MANY,
   ),
 };
@@ -264,6 +282,51 @@ export async function setCartLiveSession(
   return reload(cart._id);
 }
 
+// --- discount code ----------------------------------------------------------------------------
+
+/**
+ * Puts a discount code on the cart (null takes it off). Refused with DISCOUNT_UNAVAILABLE (and the
+ * reason) if it cannot be used on this cart now, so a wrong code is never kept. Limited per IP.
+ */
+export async function setCartDiscount(
+  token: unknown,
+  rawCode: unknown,
+  meta: CartMeta,
+): Promise<CartRecord> {
+  await cartLimits.writesByIp.hit(ipOf(meta));
+  const cart = await requireCart(token);
+  let discountCode: string | null = null;
+  if (rawCode !== null && rawCode !== undefined) {
+    await cartLimits.discountTriesByIp.hit(ipOf(meta));
+    discountCode = parseDiscountCode(rawCode);
+    const check = await checkDiscount(discountCode, await discountItems(cart));
+    if (!check.ok) throw refusalError(check);
+  }
+  await CartModel.updateOne({ _id: cart._id }, { $set: { discountCode, expiresAt: expiry() } });
+  return reload(cart._id);
+}
+
+/** The items a discount sees: all of them, and those it may lower (live prices only if allowed). */
+async function discountItems(cart: CartRecord, session?: ClientSession) {
+  const views = await loadSaleViews(
+    cart.lines.map((l) => l.variantId),
+    session,
+  );
+  const offer = await offerOf(cart, session);
+  const lines = cart.lines.map((l) => quoteLine(l, views.get(l.variantId.toHexString()), offer));
+  return itemsFor(lines, offer);
+}
+
+function itemsFor(lines: CartQuoteLine[], offer: LiveOffer | null): DiscountItems {
+  const liveAllowed = offer?.session.discountsAllowed === true;
+  return {
+    subtotal: lines.reduce((sum, l) => sum + l.lineTotal, 0),
+    eligibleSubtotal: lines
+      .filter((l) => !l.live || liveAllowed)
+      .reduce((sum, l) => sum + l.lineTotal, 0),
+  };
+}
+
 // --- delivery choice --------------------------------------------------------------------------
 
 const DeliveryChoiceInput = z
@@ -306,6 +369,8 @@ export interface CartIssue {
   unitPrice: number | null;
   /** Only for NOT_ENOUGH_STOCK: how many can be bought. */
   quantityLeft: number | null;
+  /** Only for DISCOUNT_UNAVAILABLE: why. */
+  discountRefusal: DiscountRefusal | null;
 }
 
 export interface CartQuoteLine {
@@ -326,6 +391,10 @@ export interface CartQuote {
   itemCount: number;
   /** Lines that are for sale, at today's prices. */
   subtotal: number;
+  /** Taken off by the cart's discount code (0 without one, or when it cannot be used). */
+  discount: number;
+  /** The code that applies now, with its id (checkout counts its use). */
+  appliedDiscount: { id: Types.ObjectId; code: string } | null;
   delivery: DeliveryQuote | null;
   /** The live session's offer, when its prices apply to this cart now. */
   live: LiveOffer | null;
@@ -346,6 +415,7 @@ const issue = (
   seenUnitPrice: null,
   unitPrice: null,
   quantityLeft: null,
+  discountRefusal: null,
   ...extra,
 });
 
@@ -419,11 +489,31 @@ export async function quoteCartRecord(
   const subtotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);
   const issues = lines.flatMap((l) => l.issues);
 
+  // The code is checked again on every quote: it may have ended, been used up or switched off.
+  let discount = 0;
+  let appliedDiscount: CartQuote['appliedDiscount'] = null;
+  if (cart.discountCode && lines.length > 0) {
+    const check = await checkDiscount(cart.discountCode, itemsFor(lines, offer), session);
+    if (check.ok) {
+      discount = check.amount;
+      appliedDiscount = { id: check.discount._id, code: check.discount.code };
+    } else {
+      issues.push(
+        issue(CartIssueCode.DISCOUNT_UNAVAILABLE, null, { discountRefusal: check.reason }),
+      );
+    }
+  }
+
   let delivery: DeliveryQuote | null = null;
   if (cart.delivery) {
     try {
+      // Free delivery and the pay-on-delivery maximum look at what the items cost after the discount.
       delivery = await quoteDelivery(
-        { method: cart.delivery.method, zoneId: cart.delivery.zoneId, subtotal },
+        {
+          method: cart.delivery.method,
+          zoneId: cart.delivery.zoneId,
+          subtotal: subtotal - discount,
+        },
         session,
       );
     } catch (err) {
@@ -448,9 +538,11 @@ export async function quoteCartRecord(
     lines,
     itemCount: cart.lines.reduce((sum, l) => sum + l.quantity, 0),
     subtotal,
+    discount,
+    appliedDiscount,
     delivery,
     live: anyLive ? offer : null,
-    total: subtotal + (delivery?.fee ?? 0),
+    total: subtotal - discount + (delivery?.fee ?? 0),
     paymentMethods,
     issues,
     readyForCheckout: lines.length > 0 && delivery !== null && issues.length === 0,

@@ -45,6 +45,8 @@ type LiveSession {
   startsAt: DateTime
   endsAt: DateTime
   payOnDeliveryEnabled: Boolean!
+  "Discount codes may lower the live prices."
+  discountsAllowed: Boolean!
   products: [LiveSessionProduct!]!
   results: LiveSessionResults!
   startedAt: DateTime
@@ -104,6 +106,8 @@ input CreateLiveSessionInput {
   endsAt: DateTime
   "Default true."
   payOnDeliveryEnabled: Boolean
+  "Default false: discount codes do not lower live prices."
+  discountsAllowed: Boolean
   "1 or 2 products."
   products: [LiveSessionProductInput!]!
 }
@@ -113,6 +117,7 @@ input UpdateLiveSessionInput {
   startsAt: DateTime
   endsAt: DateTime
   payOnDeliveryEnabled: Boolean
+  discountsAllowed: Boolean
   "Replaces the list (1 or 2). Units already sold are kept."
   products: [LiveSessionProductInput!]
 }

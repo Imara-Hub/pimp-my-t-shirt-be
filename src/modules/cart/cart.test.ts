@@ -95,6 +95,7 @@ describe('done when: a price change shows up in the quote', () => {
         seenUnitPrice: 25_000,
         unitPrice: 27_000,
         quantityLeft: null,
+        discountRefusal: null,
       },
     ]);
     // The quote always uses today's price.

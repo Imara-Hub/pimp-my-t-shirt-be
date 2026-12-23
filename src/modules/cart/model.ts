@@ -23,6 +23,8 @@ export interface CartRecord {
   delivery: CartDeliveryRecord | null;
   /** The live session the buyer came from (`/l/{code}`): its prices apply while it is LIVE. */
   liveSessionId: Types.ObjectId | null;
+  /** A discount code the buyer entered (upper case); checked again on every quote. */
+  discountCode: string | null;
   /** Deleted by MongoDB after this (moved forward on every change). */
   expiresAt: Date;
   createdAt: Date;
@@ -53,6 +55,7 @@ const cartSchema = new Schema<CartRecord>(
     lines: { type: [lineSchema], default: [] },
     delivery: { type: deliverySchema, default: null },
     liveSessionId: { type: Schema.Types.ObjectId, default: null },
+    discountCode: { type: String, default: null },
     expiresAt: { type: Date, required: true },
   },
   { timestamps: true, versionKey: false },
