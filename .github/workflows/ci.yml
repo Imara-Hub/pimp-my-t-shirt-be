@@ -26,6 +26,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 26
+          # Its automatic Yarn cache would call the runner's Yarn 1 before corepack is set up;
+          # the cache step below caches Yarn 4 instead.
+          package-manager-cache: false
       # Node 26 no longer ships corepack; it provides the Yarn version pinned in package.json.
       - run: npm install --global corepack@latest && corepack enable
       - name: Cache Yarn and the MongoDB test binary
