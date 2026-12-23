@@ -1,0 +1,467 @@
+import { Types, type ClientSession } from 'mongoose';
+import { z } from 'zod';
+import type { RequestMeta } from '../../graphql/context.js';
+import { AppError, notFound } from '../../graphql/errors.js';
+import { formatSequence, normalizeCode, randomCode } from '../../lib/codes.js';
+import { nextSequence } from '../../lib/counters.js';
+import { logger } from '../../lib/logger.js';
+import { duplicateKeyOn } from '../../lib/mongo-errors.js';
+import { normalizeTzMobile, zTzMobile } from '../../lib/phone.js';
+import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
+import { sha256Hex } from '../../lib/secret-token.js';
+import { assertTransition, statusesLeadingTo } from '../../lib/state-machine.js';
+import { withTransaction } from '../../lib/transactions.js';
+import { parseInput, toObjectId } from '../../lib/validate.js';
+import { PaymentMethod } from '../../shared/cart.js';
+import { DeliveryMethod } from '../../shared/delivery.js';
+import { ErrorCode } from '../../shared/error-codes.js';
+import {
+  CHECKOUTS_PER_IP,
+  ORDER_CODE_REQUESTS_PER_IP,
+  ORDER_LIMIT_WINDOW_SECONDS,
+  ORDER_NUMBER_PREFIX,
+  ORDER_REFERENCE_PREFIX,
+  ORDER_SEQUENCE,
+  ORDER_TRANSITIONS,
+  OrderChannel,
+  OrderStatus,
+  PaymentStatus,
+  PUBLIC_CODE_LENGTH,
+  TRACKING_REQUESTS_PER_IP,
+} from '../../shared/orders.js';
+import { zEmail } from '../../shared/schemas.js';
+import { CartModel } from '../cart/model.js';
+import { quoteCartRecord, requireCart, type CartQuote } from '../cart/service.js';
+import { variantCost } from '../catalogue/pricing.js';
+import {
+  checkPhoneCode,
+  createPhoneConfirmation,
+  getPhoneConfirmation,
+  requireConfirmed,
+  resendPhoneCode,
+  sendPhoneCode,
+} from '../customers/confirmation.js';
+import { recordCustomerFromOrder } from '../customers/service.js';
+import { getSettings } from '../settings/service.js';
+import type { ReservationRecord } from '../stock/model.js';
+import { confirmReservation, onHoldExpired, reserveStock } from '../stock/service.js';
+import { OrderModel, type OrderLineRecord, type OrderRecord } from './model.js';
+
+/** Who is calling, for the per-IP limits. */
+export type OrderMeta = RequestMeta;
+
+const TOO_MANY = 'Too many requests. Try again later.';
+export const orderLimits = {
+  checkoutsByIp: new AttemptLimiter(
+    'checkout_ip',
+    CHECKOUTS_PER_IP,
+    ORDER_LIMIT_WINDOW_SECONDS,
+    TOO_MANY,
+  ),
+  codeRequestsByIp: new AttemptLimiter(
+    'order_code_ip',
+    ORDER_CODE_REQUESTS_PER_IP,
+    ORDER_LIMIT_WINDOW_SECONDS,
+    TOO_MANY,
+  ),
+  trackingByIp: new AttemptLimiter(
+    'order_track_ip',
+    TRACKING_REQUESTS_PER_IP,
+    ORDER_LIMIT_WINDOW_SECONDS,
+    TOO_MANY,
+  ),
+};
+
+/** Who changed an order's status, as stored in its history. */
+const BUYER = 'BUYER';
+const SYSTEM = 'SYSTEM';
+
+// --- placing an order -------------------------------------------------------------------------
+
+const zText = (max: number) => z.string().trim().min(1).max(max);
+
+const PlaceOrderInput = z
+  .object({
+    cartToken: z.string().min(20).max(100),
+    /** Made by the client once per checkout attempt (e.g. a UUID); repeats return the first order. */
+    clientRequestId: z.string().trim().min(8).max(100),
+    paymentMethod: z.enum(PaymentMethod),
+    customer: z.object({ name: zText(100), phone: zTzMobile, email: zEmail.nullish() }).strict(),
+    address: z
+      .object({
+        area: z.string().trim().min(2).max(120),
+        street: zText(200).nullish(),
+        landmark: zText(200).nullish(),
+        notes: zText(300).nullish(),
+      })
+      .strict()
+      .nullish(),
+    /** The total the buyer saw. A different total is refused, never charged. */
+    expectedTotal: z.number().int().min(0),
+    language: z.enum(['sw', 'en']).default('sw'),
+  })
+  .strict();
+
+export interface PlacedOrder {
+  order: OrderRecord;
+  /** False when this request repeated one that already made the order. */
+  created: boolean;
+  /** Pay on delivery: whether the SMS code went out (if not, the buyer asks for a new one). */
+  codeSent: boolean;
+}
+
+const checkoutRefused = (code: ErrorCode, message: string, details?: Record<string, unknown>) =>
+  new AppError(code, message, details);
+
+/** The order a repeated request asks for; only for the cart that made it. */
+async function repeatOf(clientRequestId: string, cartToken: string): Promise<OrderRecord | null> {
+  const order = await OrderModel.findOne({ clientRequestId }).lean<OrderRecord>();
+  if (!order) return null;
+  if (order.cartTokenHash !== sha256Hex(cartToken)) {
+    throw new AppError(ErrorCode.REQUEST_ID_REUSED, 'This clientRequestId was already used');
+  }
+  return order;
+}
+
+function snapshotLines(quote: CartQuote): OrderLineRecord[] {
+  return quote.lines.map(({ line, view, unitPrice, lineTotal }) => {
+    // readyForCheckout guarantees every line is for sale, so view and unitPrice are set.
+    const { variant, product } = view!;
+    const colour = product.colours.find((c) => c._id.equals(variant.colourId))!;
+    return {
+      variantId: variant._id,
+      productId: product._id,
+      sku: variant.sku,
+      productName: product.name,
+      colourName: colour.name,
+      size: variant.size,
+      unitPrice: unitPrice!,
+      unitCost: variantCost(variant, product),
+      quantity: line.quantity,
+      lineTotal,
+    };
+  });
+}
+
+/**
+ * Checkout (rule 7): one transaction re-prices the cart, reserves the stock, records the customer,
+ * starts the phone confirmation (pay on delivery), creates the order with snapshots and empties
+ * the cart. Any failure rolls all of it back, so no stock stays reserved. The SMS goes out after
+ * the commit. A repeated clientRequestId returns the first order.
+ */
+export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<PlacedOrder> {
+  const input = parseInput(PlaceOrderInput, rawInput);
+  const earlier = await repeatOf(input.clientRequestId, input.cartToken);
+  if (earlier) return { order: earlier, created: false, codeSent: false };
+  await orderLimits.checkoutsByIp.hit(ipKey(meta.ip));
+
+  let placed: { order: OrderRecord; code: string | null };
+  try {
+    placed = await withTransaction((session) => createOrder(input, session));
+  } catch (err) {
+    // Two requests with the same id at once (a double click): the other one made the order, and
+    // this one either hit the unique id or found the cart already used.
+    const cartGone = err instanceof AppError && err.code === ErrorCode.NOT_FOUND;
+    if (cartGone || duplicateKeyOn(err)?.index.startsWith('clientRequestId')) {
+      const order = await repeatOf(input.clientRequestId, input.cartToken);
+      if (order) return { order, created: false, codeSent: false };
+    }
+    throw err;
+  }
+
+  let codeSent = false;
+  if (placed.code && placed.order.phoneConfirmationId) {
+    try {
+      await sendPhoneCode(
+        {
+          _id: placed.order.phoneConfirmationId,
+          phone: placed.order.customer.phone,
+          language: placed.order.language,
+        },
+        placed.code,
+      );
+      codeSent = true;
+    } catch (err) {
+      // The order stands; the buyer asks for a new code (resendOrderCode).
+      logger.warn({ err, orderNumber: placed.order.number }, 'order confirmation SMS not sent');
+    }
+  }
+  return { order: placed.order, created: true, codeSent };
+}
+
+async function createOrder(
+  input: z.output<typeof PlaceOrderInput>,
+  session: ClientSession,
+): Promise<{ order: OrderRecord; code: string | null }> {
+  const cart = await requireCart(input.cartToken, session);
+  const quote = await quoteCartRecord(cart, session);
+  if (!quote.readyForCheckout) {
+    throw checkoutRefused(ErrorCode.CART_NOT_READY, 'The cart needs attention before checkout', {
+      issues: quote.issues.map((i) => i.code),
+      deliveryChosen: quote.delivery !== null,
+    });
+  }
+  if (!quote.paymentMethods.includes(input.paymentMethod)) {
+    throw checkoutRefused(
+      ErrorCode.PAYMENT_METHOD_UNAVAILABLE,
+      'This payment method is not available',
+    );
+  }
+  if (quote.total !== input.expectedTotal) {
+    throw checkoutRefused(ErrorCode.PRICE_CHANGED, 'The total has changed', { total: quote.total });
+  }
+  const delivery = quote.delivery!;
+  if (delivery.method === DeliveryMethod.DELIVERY && !input.address) {
+    throw new AppError(ErrorCode.BAD_USER_INPUT, 'Invalid input', {
+      fields: { address: 'is required for delivery' },
+    });
+  }
+
+  const orderId = new Types.ObjectId();
+  const now = new Date();
+  const reservation = await reserveStock(
+    {
+      lines: quote.lines.map((l) => ({ variantId: l.line.variantId, quantity: l.line.quantity })),
+      reference: `${ORDER_REFERENCE_PREFIX}${orderId.toHexString()}`,
+    },
+    session,
+  );
+  const customer = await recordCustomerFromOrder(
+    {
+      phone: input.customer.phone,
+      name: input.customer.name,
+      email: input.customer.email ?? null,
+      at: now,
+    },
+    session,
+  );
+  const payOnDelivery = input.paymentMethod === PaymentMethod.PAY_ON_DELIVERY;
+  const confirmation = payOnDelivery
+    ? await createPhoneConfirmation(
+        {
+          phone: customer.phone,
+          purpose: 'ORDER',
+          reference: orderId.toHexString(),
+          language: input.language,
+        },
+        session,
+      )
+    : null;
+  const settings = await getSettings(session);
+  const seq = await nextSequence(ORDER_SEQUENCE, session);
+
+  const record: OrderRecord = {
+    _id: orderId,
+    number: formatSequence(ORDER_NUMBER_PREFIX, seq),
+    publicCode: randomCode(PUBLIC_CODE_LENGTH),
+    clientRequestId: input.clientRequestId,
+    cartTokenHash: cart.tokenHash,
+    channel: OrderChannel.WEB,
+    status: OrderStatus.PENDING,
+    paymentStatus: PaymentStatus.UNPAID,
+    paymentMethod: input.paymentMethod,
+    language: input.language,
+    customerId: customer._id,
+    customer: {
+      name: input.customer.name,
+      phone: customer.phone,
+      email: input.customer.email ?? null,
+    },
+    lines: snapshotLines(quote),
+    delivery: {
+      method: delivery.method,
+      zoneId: delivery.zone?._id ?? null,
+      zoneName: delivery.zone?.name ?? null,
+      fee: delivery.fee,
+      standardFee: delivery.standardFee,
+      freeDeliveryApplied: delivery.freeDeliveryApplied,
+      estimatedDays: delivery.estimatedDays,
+      address:
+        delivery.method === DeliveryMethod.DELIVERY && input.address
+          ? {
+              area: input.address.area,
+              street: input.address.street ?? null,
+              landmark: input.address.landmark ?? null,
+              notes: input.address.notes ?? null,
+            }
+          : null,
+      pickupAddress: delivery.method === DeliveryMethod.PICKUP ? settings.pickupAddress : null,
+    },
+    subtotal: quote.subtotal,
+    discount: 0,
+    deliveryFee: delivery.fee,
+    total: quote.total,
+    amountPaid: 0,
+    reservationId: reservation._id,
+    phoneConfirmationId: confirmation?.confirmation._id ?? null,
+    holdExpiresAt: reservation.expiresAt!,
+    confirmedAt: null,
+    expiredAt: null,
+    statusHistory: [{ from: null, to: OrderStatus.PENDING, at: now, by: BUYER }],
+    createdAt: now,
+    updatedAt: now,
+  };
+  await OrderModel.create([record], { session });
+  await CartModel.deleteOne({ _id: cart._id }, { session });
+  return {
+    order: (await OrderModel.findById(orderId, null, { session }).lean<OrderRecord>())!,
+    code: confirmation?.code ?? null,
+  };
+}
+
+// --- status changes ---------------------------------------------------------------------------
+
+/**
+ * One atomic status change through the state machine (rule 9): refused with
+ * INVALID_STATUS_TRANSITION unless the table allows it from the order's status right now.
+ */
+export async function moveOrder(
+  id: Types.ObjectId,
+  to: OrderStatus,
+  by: string,
+  session: ClientSession,
+  set: Record<string, unknown> = {},
+): Promise<OrderRecord> {
+  const current = await OrderModel.findById(id, { status: 1 }, { session }).lean<
+    Pick<OrderRecord, 'status'>
+  >();
+  if (!current) throw notFound('Order');
+  assertTransition(ORDER_TRANSITIONS, 'order', current.status, to);
+  const moved = await OrderModel.findOneAndUpdate(
+    { _id: id, status: { $in: statusesLeadingTo(ORDER_TRANSITIONS, to) } },
+    {
+      $set: { status: to, ...set },
+      $push: { statusHistory: { from: current.status, to, at: new Date(), by } },
+    },
+    { returnDocument: 'after', session },
+  ).lean<OrderRecord>();
+  if (!moved)
+    throw new AppError(ErrorCode.INVALID_STATUS_TRANSITION, 'The order changed meanwhile');
+  return moved;
+}
+
+/** Hold ran out before the order was confirmed: the order expires with it (same transaction). */
+onHoldExpired(async (reservation: ReservationRecord, session: ClientSession) => {
+  if (!reservation.reference?.startsWith(ORDER_REFERENCE_PREFIX)) return;
+  const order = await OrderModel.findOne(
+    { reservationId: reservation._id },
+    { status: 1 },
+    { session },
+  ).lean<Pick<OrderRecord, '_id' | 'status'>>();
+  if (order?.status !== OrderStatus.PENDING) return;
+  await moveOrder(order._id, OrderStatus.EXPIRED, SYSTEM, session, { expiredAt: new Date() });
+});
+
+// --- pay on delivery: phone confirmation ------------------------------------------------------
+
+/** The buyer's order by its public code (any case, with or without the dash). */
+async function byPublicCode(rawCode: unknown): Promise<OrderRecord> {
+  const code = typeof rawCode === 'string' ? normalizeCode(rawCode) : '';
+  if (code.length !== PUBLIC_CODE_LENGTH) throw notFound('Order');
+  const order = await OrderModel.findOne({ publicCode: code }).lean<OrderRecord>();
+  if (!order) throw notFound('Order');
+  return order;
+}
+
+/** A pay-on-delivery order still waiting for its phone code. */
+function requireAwaitingCode(order: OrderRecord): Types.ObjectId {
+  if (!order.phoneConfirmationId) {
+    throw new AppError(ErrorCode.BAD_REQUEST, 'This order does not need a phone code');
+  }
+  if (order.status === OrderStatus.EXPIRED) {
+    throw new AppError(ErrorCode.ORDER_EXPIRED, 'This order expired before it was confirmed');
+  }
+  return order.phoneConfirmationId;
+}
+
+/**
+ * Pay on delivery: the buyer types the SMS code. The code is checked outside any transaction (a
+ * rollback would undo the counted try); then one transaction confirms the order and its stock.
+ * Confirming an order that is already confirmed returns it.
+ */
+export async function confirmOrderPhone(
+  publicCode: unknown,
+  code: unknown,
+  meta: OrderMeta,
+): Promise<OrderRecord> {
+  await orderLimits.codeRequestsByIp.hit(ipKey(meta.ip));
+  const order = await byPublicCode(publicCode);
+  const confirmationId = requireAwaitingCode(order);
+  if (order.status !== OrderStatus.PENDING) return order;
+  try {
+    await checkPhoneCode(confirmationId, code);
+  } catch (err) {
+    // Already used: an earlier request checked the code but did not finish confirming the order.
+    const used = err instanceof AppError && err.code === ErrorCode.CODE_ALREADY_USED;
+    if (!used || (await getPhoneConfirmation(confirmationId)).status !== 'CONFIRMED') throw err;
+  }
+  return withTransaction(async (session) => {
+    await requireConfirmed(confirmationId, session);
+    const now = await OrderModel.findById(order._id, { status: 1 }, { session }).lean<
+      Pick<OrderRecord, 'status'>
+    >();
+    if (now?.status === OrderStatus.CONFIRMED) {
+      return (await OrderModel.findById(order._id, null, { session }).lean<OrderRecord>())!;
+    }
+    if (now?.status === OrderStatus.EXPIRED) {
+      throw new AppError(ErrorCode.ORDER_EXPIRED, 'This order expired before it was confirmed');
+    }
+    await confirmReservation(order.reservationId, session);
+    return moveOrder(order._id, OrderStatus.CONFIRMED, BUYER, session, { confirmedAt: new Date() });
+  });
+}
+
+/** Pay on delivery: a new SMS code (Feature 7 limits: 60 s apart, 3 at most, 5 an hour per phone). */
+export async function resendOrderCode(publicCode: unknown, meta: OrderMeta): Promise<OrderRecord> {
+  await orderLimits.codeRequestsByIp.hit(ipKey(meta.ip));
+  const order = await byPublicCode(publicCode);
+  const confirmationId = requireAwaitingCode(order);
+  if (order.status !== OrderStatus.PENDING) {
+    throw new AppError(ErrorCode.CODE_ALREADY_USED, 'This order is already confirmed');
+  }
+  await resendPhoneCode(confirmationId);
+  return order;
+}
+
+// --- tracking and staff reads -----------------------------------------------------------------
+
+/** Public tracking: the public code and the phone the order was placed with must both match. */
+export async function trackOrder(
+  publicCode: unknown,
+  rawPhone: unknown,
+  meta: OrderMeta,
+): Promise<OrderRecord> {
+  await orderLimits.trackingByIp.hit(ipKey(meta.ip));
+  const phone = typeof rawPhone === 'string' ? normalizeTzMobile(rawPhone) : null;
+  const order = await byPublicCode(publicCode).catch((err: unknown) => {
+    if (err instanceof AppError && err.code === ErrorCode.NOT_FOUND) return null;
+    throw err;
+  });
+  // The same answer for a wrong code and a wrong phone: nothing to learn by guessing.
+  if (!order || !phone || order.customer.phone !== phone) throw notFound('Order');
+  return order;
+}
+
+export async function getOrder(rawId: unknown): Promise<OrderRecord> {
+  const order = await OrderModel.findById(toObjectId(rawId)).lean<OrderRecord>();
+  if (!order) throw notFound('Order');
+  return order;
+}
+
+export async function getOrderByNumber(rawNumber: unknown): Promise<OrderRecord> {
+  const number = typeof rawNumber === 'string' ? rawNumber.trim().toUpperCase() : '';
+  const order = await OrderModel.findOne({ number }).lean<OrderRecord>();
+  if (!order) throw notFound('Order');
+  return order;
+}
+
+/** A customer's orders, newest first (staff; capped, the full list comes with Feature 12). */
+export async function ordersOfCustomer(
+  customerId: Types.ObjectId,
+  limit = 50,
+): Promise<OrderRecord[]> {
+  return OrderModel.find({ customerId })
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit)
+    .lean<OrderRecord[]>();
+}

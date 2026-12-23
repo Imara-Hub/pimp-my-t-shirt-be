@@ -1,0 +1,191 @@
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PACKED
+  SHIPPED
+  DELIVERED
+  READY_FOR_PICKUP
+  PICKED_UP
+  EXPIRED
+  CANCELLED
+  DELIVERY_FAILED
+  RETURNED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PENDING
+  PARTIALLY_PAID
+  PAID
+  REFUND_DUE
+  REFUNDED
+}
+
+enum OrderChannel {
+  WEB
+  TIKTOK_LIVE
+}
+
+"What the buyer saw when ordering; later catalogue edits never change it."
+type PublicOrderLine {
+  productName: LocalizedText!
+  colourName: LocalizedText!
+  size: ShirtSize!
+  sku: String!
+  unitPrice: Int!
+  quantity: Int!
+  lineTotal: Int!
+}
+
+type OrderLine {
+  variantId: ID!
+  productId: ID!
+  productName: LocalizedText!
+  colourName: LocalizedText!
+  size: ShirtSize!
+  sku: String!
+  unitPrice: Int!
+  unitCost: Int @staff(roles: [OWNER, MANAGER])
+  quantity: Int!
+  lineTotal: Int!
+}
+
+type DeliveryAddress {
+  area: String!
+  street: String
+  landmark: String
+  notes: String
+}
+
+type OrderDelivery {
+  method: DeliveryMethod!
+  zoneName: LocalizedText
+  fee: Int!
+  standardFee: Int!
+  freeDeliveryApplied: Boolean!
+  estimatedDays: EstimatedDays
+  address: DeliveryAddress
+  "For pickup orders."
+  pickupAddress: LocalizedText
+}
+
+"The buyer's view of their own order. No costs, no internal ids."
+type PublicOrder {
+  "Shown as XXXX-XXXX. With the phone number, it opens order tracking."
+  publicCode: String!
+  status: OrderStatus!
+  paymentStatus: PaymentStatus!
+  paymentMethod: PaymentMethod!
+  "Pay on delivery and still waiting for the SMS code."
+  phoneConfirmationRequired: Boolean!
+  "When the order expires unless confirmed (or paid); null once it is not PENDING."
+  holdExpiresAt: DateTime
+  customerName: String!
+  lines: [PublicOrderLine!]!
+  delivery: OrderDelivery!
+  subtotal: Int!
+  discount: Int!
+  deliveryFee: Int!
+  total: Int!
+  amountPaid: Int!
+  createdAt: DateTime!
+  confirmedAt: DateTime
+}
+
+type PlacedOrder {
+  order: PublicOrder!
+  "False when this repeated a request that had already made the order."
+  created: Boolean!
+  "Pay on delivery: whether the SMS code went out. If not, ask for a new one."
+  codeSent: Boolean!
+}
+
+type OrderCustomer {
+  name: String!
+  phone: String!
+  email: String
+}
+
+type OrderStatusChange {
+  from: OrderStatus
+  to: OrderStatus!
+  at: DateTime!
+  "SYSTEM, BUYER or a staff id."
+  by: String!
+}
+
+type Order {
+  id: ID!
+  "W-000001"
+  number: String!
+  publicCode: String!
+  channel: OrderChannel!
+  status: OrderStatus!
+  paymentStatus: PaymentStatus!
+  paymentMethod: PaymentMethod!
+  language: String!
+  customerId: ID!
+  customer: OrderCustomer!
+  lines: [OrderLine!]!
+  delivery: OrderDelivery!
+  subtotal: Int!
+  discount: Int!
+  deliveryFee: Int!
+  total: Int!
+  amountPaid: Int!
+  holdExpiresAt: DateTime
+  confirmedAt: DateTime
+  expiredAt: DateTime
+  statusHistory: [OrderStatusChange!]!
+  createdAt: DateTime!
+}
+
+input OrderCustomerInput {
+  name: String!
+  "A Tanzanian mobile in any form, e.g. 0712 345 678."
+  phone: String!
+  email: String
+}
+
+input DeliveryAddressInput {
+  "e.g. Sinza, Kinondoni"
+  area: String!
+  street: String
+  landmark: String
+  notes: String
+}
+
+input PlaceOrderInput {
+  cartToken: String!
+  "Made once per checkout attempt (e.g. a UUID). Sending it again returns the same order."
+  clientRequestId: String!
+  paymentMethod: PaymentMethod!
+  customer: OrderCustomerInput!
+  "Required for delivery; leave out for pickup."
+  address: DeliveryAddressInput
+  "The total the buyer saw (quoteCart). A different total is refused with PRICE_CHANGED."
+  expectedTotal: Int!
+  "SMS language. Default SW."
+  language: Language
+}
+
+extend type Customer {
+  "Newest first (at most 50)."
+  orders: [Order!]!
+}
+
+extend type Query {
+  "Public tracking: the public code and the phone number used for the order."
+  trackOrder(publicCode: String!, phone: String!): PublicOrder! @public
+  order(id: ID!): Order! @staff(roles: [MANAGER, ORDER_STAFF])
+  orderByNumber(number: String!): Order! @staff(roles: [MANAGER, ORDER_STAFF])
+}
+
+extend type Mutation {
+  "Checkout. Reserves the stock for the shop's hold time (10 minutes by default)."
+  placeOrder(input: PlaceOrderInput!): PlacedOrder! @public
+  "Pay on delivery: the SMS code confirms the order. It never logs anyone in."
+  confirmOrderPhone(publicCode: String!, code: String!): PublicOrder! @public
+  "Pay on delivery: a new SMS code (60 seconds apart, at most 3)."
+  resendOrderCode(publicCode: String!): PublicOrder! @public
+}

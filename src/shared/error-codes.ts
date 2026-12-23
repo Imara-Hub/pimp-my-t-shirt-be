@@ -85,6 +85,18 @@ export const ErrorCode = {
   NOT_ENOUGH_STOCK: 'NOT_ENOUGH_STOCK',
   /** Too many lines in the cart, or too many of one item (details.max). */
   CART_LIMIT: 'CART_LIMIT',
+
+  // Feature 10: checkout and orders
+  /** The cart has issues to fix, or no delivery option (details.issues). Quote it again. */
+  CART_NOT_READY: 'CART_NOT_READY',
+  /** The total is not the one the buyer saw (details.total). Quote it again. */
+  PRICE_CHANGED: 'PRICE_CHANGED',
+  /** This payment method is not offered for this cart and delivery. */
+  PAYMENT_METHOD_UNAVAILABLE: 'PAYMENT_METHOD_UNAVAILABLE',
+  /** The order's hold ran out before it was confirmed. */
+  ORDER_EXPIRED: 'ORDER_EXPIRED',
+  /** This clientRequestId was already used for another cart. */
+  REQUEST_ID_REUSED: 'REQUEST_ID_REUSED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

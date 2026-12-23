@@ -1,7 +1,13 @@
 import { Types } from 'mongoose';
 import type { Actor } from '../../src/modules/audit/service.js';
-import type { CategoryRecord, ProductRecord } from '../../src/modules/catalogue/model.js';
+import {
+  VariantModel,
+  type CategoryRecord,
+  type ProductRecord,
+  type VariantRecord,
+} from '../../src/modules/catalogue/model.js';
 import * as catalogue from '../../src/modules/catalogue/service.js';
+import * as stock from '../../src/modules/stock/service.js';
 import { UploadModel, UploadStatus } from '../../src/modules/uploads/model.js';
 
 /** Test catalogue data built through the catalogue service (as staff would). */
@@ -90,4 +96,30 @@ export async function buildProduct(
     product = await catalogue.setProductStatus(actor, product._id, 'PUBLISHED');
   }
   return { product, colourId };
+}
+
+/** A published product (default price 25 000) with M and L, each with `onHand` on the shelf. */
+export async function stockedProduct(
+  actor: Actor,
+  options: { onHand?: number; price?: number } = {},
+): Promise<{ product: ProductRecord; m: VariantRecord; l: VariantRecord }> {
+  const onHand = options.onHand ?? 10;
+  const { product } = await buildProduct(actor, {
+    sizes: ['M', 'L'],
+    price: options.price ?? 25_000,
+  });
+  const ids = await VariantModel.find({ productId: product._id }, { _id: 1 })
+    .sort({ _id: 1 })
+    .lean();
+  if (onHand > 0) {
+    for (const { _id } of ids) {
+      await stock.receiveStock(actor, {
+        variantId: _id.toHexString(),
+        quantity: onHand,
+        reason: 'NEW_STOCK',
+      });
+    }
+  }
+  const variants = await VariantModel.find({ productId: product._id }).sort({ _id: 1 }).lean();
+  return { product, m: variants[0]!, l: variants[1]! };
 }

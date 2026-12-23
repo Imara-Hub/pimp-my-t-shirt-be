@@ -20,7 +20,7 @@ import * as stock from '../stock/service.js';
 import { CartModel } from './model.js';
 import * as cart from './service.js';
 import { actorOf, insertStaff } from '../../../test/helpers/auth.js';
-import { buildProduct } from '../../../test/helpers/catalogue.js';
+import { buildProduct, stockedProduct } from '../../../test/helpers/catalogue.js';
 import { connectTestDb, disconnectTestDb, resetRateLimits } from '../../../test/helpers/db.js';
 import { errorCode, gql } from '../../../test/helpers/graphql.js';
 import { removeTempStorage, useTempStorage } from '../../../test/helpers/storage.js';
@@ -63,21 +63,7 @@ beforeEach(async () => {
 
 // --- helpers ----------------------------------------------------------------------------------
 
-/** A published product (price 25 000) with M and L, each with `onHand` on the shelf. */
-async function stocked(onHand = 10, price = 25_000) {
-  const { product } = await buildProduct(actor, { sizes: ['M', 'L'], price });
-  const variants = await VariantModel.find({ productId: product._id }).sort({ _id: 1 }).lean();
-  for (const v of variants) {
-    if (onHand > 0) {
-      await stock.receiveStock(actor, {
-        variantId: v._id.toHexString(),
-        quantity: onHand,
-        reason: 'NEW_STOCK',
-      });
-    }
-  }
-  return { product, m: variants[0]!, l: variants[1]! };
-}
+const stocked = (onHand = 10, price = 25_000) => stockedProduct(actor, { onHand, price });
 
 const hex = (v: VariantRecord) => v._id.toHexString();
 

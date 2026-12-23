@@ -19,6 +19,7 @@ import {
   slugFamilyRegex,
   slugify,
 } from '../../lib/slug.js';
+import { assertTransition } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import {
@@ -540,12 +541,7 @@ export async function setProductStatus(
   return withTransaction(async (session) => {
     const before = await loadProduct(id, session);
     if (before.status === status) return before;
-    if (!PRODUCT_TRANSITIONS[before.status].includes(status)) {
-      throw new AppError(
-        ErrorCode.INVALID_STATUS_TRANSITION,
-        `A ${before.status} product cannot become ${status}`,
-      );
-    }
+    assertTransition(PRODUCT_TRANSITIONS, 'product', before.status, status);
     if (status === ProductStatus.PUBLISHED) {
       await assertPublishable(before, session, { checkCategory: true });
     }
