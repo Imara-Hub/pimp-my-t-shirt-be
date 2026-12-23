@@ -16270,6 +16270,1883 @@
           }
         }
       ]
+    },
+    {
+      "name": "09 Cart",
+      "description": "Guest carts: no login, an unguessable token. The cart holds no stock; `quoteCart` works out prices, stock, delivery and payment methods again from today's data, and reports any change. The folder builds its own product (price 20 000, M with 2 and L with 20 in stock) and delivery zone, and archives and switches them off at the end.",
+      "item": [
+        {
+          "name": "Login as OWNER",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh id per run, so the staff created below never clash with earlier runs.",
+                  "pm.environment.set('runId', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('ownerToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{ownerToken}}` and a fresh `{{runId}}`."
+          }
+        },
+        {
+          "name": "Setup: createCategory",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.environment.set('stockCategoryId', body.data.createCategory.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateCategory($input: CreateCategoryInput!) {\n  createCategory(input: $input) { id slug name { sw en } sortOrder active }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Stoo {{runId}}\",\n      \"en\": \"Stock {{runId}}\"\n    }\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSaves `{{stockCategoryId}}`."
+          }
+        },
+        {
+          "name": "Setup: createProduct",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.environment.set('stockProductId', body.data.createProduct.id);",
+                  "pm.environment.set('stockProductSlug', body.data.createProduct.slug);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateProduct($input: CreateProductInput!) {\n  createProduct(input: $input) {\n    id slug previousSlugs status name { sw en } price compareAtPrice cost\n    priceRange { min max } sizes\n    colours { id name { en } family hex photos { url thumbnailUrl } }\n    variants { id sku size colourId active price compareAtPrice cost priceOverride }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Fulana ya Stoo {{runId}}\",\n      \"en\": \"Stock Tee {{runId}}\"\n    },\n    \"categoryId\": \"{{stockCategoryId}}\",\n    \"price\": 20000,\n    \"cost\": 8000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSaves `{{stockProductId}}` and `{{stockProductSlug}}`."
+          }
+        },
+        {
+          "name": "Setup: addProductColour",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.environment.set('stockColourId', body.data.addProductColour.colours[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddProductColour($productId: ID!, $input: ProductColourInput!) {\n  addProductColour(productId: $productId, input: $input) { id colours { id name { sw en } family hex } }\n}\n",
+                "variables": "{\n  \"productId\": \"{{stockProductId}}\",\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Nyeupe\",\n      \"en\": \"White\"\n    },\n    \"family\": \"WHITE\",\n    \"hex\": \"#ffffff\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSaves `{{stockColourId}}`."
+          }
+        },
+        {
+          "name": "Setup: addVariants (M, L)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const vs = body.data.addVariants.variants;",
+                  "pm.environment.set('variantMId', vs[0].id);",
+                  "pm.environment.set('variantLId', vs[1].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddVariants($productId: ID!, $variants: [NewVariantInput!]!) {\n  addVariants(productId: $productId, variants: $variants) {\n    id priceRange { min max } sizes\n    variants { id sku size active price priceOverride cost }\n  }\n}\n",
+                "variables": "{\n  \"productId\": \"{{stockProductId}}\",\n  \"variants\": [\n    {\n      \"colourId\": \"{{stockColourId}}\",\n      \"size\": \"M\"\n    },\n    {\n      \"colourId\": \"{{stockColourId}}\",\n      \"size\": \"L\"\n    }\n  ]\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nNew variants start with no stock. Saves `{{variantMId}}` and `{{variantLId}}`."
+          }
+        },
+        {
+          "name": "Setup: requestImageUpload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const t = body.data.requestImageUpload || body.data.requestDesignUpload;",
+                  "pm.test('a PUT link with the Content-Type header to send', () => {",
+                  "  pm.expect(t.method).to.eql('PUT');",
+                  "  pm.expect(t.url).to.match(/^https?:\\/\\//);",
+                  "  pm.expect(t.headers.map(h => h.name)).to.include('Content-Type');",
+                  "});",
+                  "pm.environment.set('stockPhotoUploadId', t.uploadId);",
+                  "pm.environment.set('stockPhotoUploadUrl', t.url);",
+                  "if (t.uploadKey) pm.environment.set('stockPhotoUploadKey', t.uploadKey);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation RequestImageUpload($input: RequestImageUploadInput!) {\n  requestImageUpload(input: $input) {\n    uploadId url method headers { name value } expiresAt maxBytes\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"purpose\": \"PRODUCT_PHOTO\",\n    \"contentType\": \"image/png\",\n    \"size\": 26945,\n    \"fileName\": \"tee.png\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nA photo, needed to publish."
+          }
+        },
+        {
+          "name": "Setup: PUT the photo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('storage accepted the file (200)', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableUrlEncoding": true,
+            "disableCookies": true
+          },
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "url": "{{stockPhotoUploadUrl}}",
+            "description": "**Role:** anyone with the link.\n\nUploads `fixtures/tee.png`.",
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": "fixtures/tee.png"
+              }
+            }
+          }
+        },
+        {
+          "name": "Setup: completeImageUpload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('READY', () => pm.expect(body.data.completeImageUpload.status).to.eql('READY'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CompleteImageUpload($uploadId: ID!) {\n  completeImageUpload(uploadId: $uploadId) {\n    id purpose status contentType size width height url thumbnailUrl\n  }\n}\n",
+                "variables": "{\n  \"uploadId\": \"{{stockPhotoUploadId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Setup: setColourPhotos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SetColourPhotos($productId: ID!, $colourId: ID!, $uploadIds: [ID!]!) {\n  setColourPhotos(productId: $productId, colourId: $colourId, uploadIds: $uploadIds) {\n    id colours { id photos { url thumbnailUrl width height } }\n  }\n}\n",
+                "variables": "{\n  \"productId\": \"{{stockProductId}}\",\n  \"colourId\": \"{{stockColourId}}\",\n  \"uploadIds\": [\n    \"{{stockPhotoUploadId}}\"\n  ]\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Setup: publish",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('PUBLISHED', () => pm.expect(body.data.setProductStatus.status).to.eql('PUBLISHED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SetProductStatus($id: ID!, $status: ProductStatus!) {\n  setProductStatus(id: $id, status: $status) { id slug status publishedAt }\n}\n",
+                "variables": "{\n  \"id\": \"{{stockProductId}}\",\n  \"status\": \"PUBLISHED\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Setup: receiveStock 2 of M",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ReceiveStock($input: ReceiveStockInput!) {\n  receiveStock(input: $input) { id sku size onHand reserved available lowStock lowStockThresholdOverride }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"variantId\": \"{{variantMId}}\",\n    \"quantity\": 2,\n    \"reason\": \"NEW_STOCK\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Setup: receiveStock 20 of L",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ReceiveStock($input: ReceiveStockInput!) {\n  receiveStock(input: $input) { id sku size onHand reserved available lowStock lowStockThresholdOverride }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"variantId\": \"{{variantLId}}\",\n    \"quantity\": 20,\n    \"reason\": \"NEW_STOCK\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Setup: createDeliveryZone (fee 5 000)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.environment.set('cartZoneId', body.data.createDeliveryZone.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateDeliveryZone($input: CreateDeliveryZoneInput!) {\n  createDeliveryZone(input: $input) { id fee active }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Mjini {{runId}}\",\n      \"en\": \"Town {{runId}}\"\n    },\n    \"fee\": 5000,\n    \"estimatedDays\": {\n      \"min\": 1,\n      \"max\": 2\n    }\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSaves `{{cartZoneId}}`."
+          }
+        },
+        {
+          "name": "createCart",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const c = body.data.createCart;",
+                  "pm.test('a long random token', () => pm.expect(c.token).to.match(/^[A-Za-z0-9_-]{43}$/));",
+                  "pm.test('empty: nothing to pay, no payment methods', () => {",
+                  "  pm.expect([c.quote.itemCount, c.quote.total, c.quote.paymentMethods, c.quote.readyForCheckout]).to.eql([0, 0, [], false]);",
+                  "});",
+                  "pm.test('kept for 30 days', () => pm.expect((new Date(c.quote.expiresAt) - Date.now()) / 86400000).to.be.within(29.9, 30.1));",
+                  "pm.environment.set('cartToken', c.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateCart {\n  createCart { token quote { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nNo login. Saves `{{cartToken}}`: the only way back into this cart, shown once."
+          }
+        },
+        {
+          "name": "addCartItem: 3 of L",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.addCartItem;",
+                  "",
+                  "const l = q.lines[0];",
+                  "pm.test('3 x 20 000', () => pm.expect([l.quantity, l.unitPrice, l.seenUnitPrice, l.lineTotal, q.subtotal]).to.eql([3, 20000, 20000, 60000, 60000]));",
+                  "pm.test('size, colour and photo for display', () => {",
+                  "  pm.expect([l.size, l.colourName.en, l.colourHex]).to.eql(['L', 'White', '#ffffff']);",
+                  "  pm.expect(l.thumbnailUrl).to.be.a('string');",
+                  "});",
+                  "pm.test('no delivery chosen yet: online only, not ready', () => {",
+                  "  pm.expect([q.delivery, q.paymentMethods, q.readyForCheckout]).to.eql([null, ['ONLINE'], false]);",
+                  "});",
+                  "pm.test('no stock numbers or costs', () => pm.expect(pm.response.text()).to.not.match(/onHand|reserved|\"cost\"|8000/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddCartItem($token: String!, $input: CartItemInput!) {\n  addCartItem(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"variantId\": \"{{variantLId}}\",\n    \"quantity\": 3\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nPrices come from the server."
+          }
+        },
+        {
+          "name": "addCartItem: 2 more of L",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.addCartItem;",
+                  "pm.test('one line of 5', () => pm.expect([q.lines.length, q.lines[0].quantity, q.subtotal]).to.eql([1, 5, 100000]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddCartItem($token: String!, $input: CartItemInput!) {\n  addCartItem(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"variantId\": \"{{variantLId}}\",\n    \"quantity\": 2\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nThe same item again adds to its line."
+          }
+        },
+        {
+          "name": "Failure: 3 of M (only 2 left)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is NOT_ENOUGH_STOCK', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('NOT_ENOUGH_STOCK'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('2 left', () => pm.expect(body.errors[0].extensions.details.available).to.eql(2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddCartItem($token: String!, $input: CartItemInput!) {\n  addCartItem(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"variantId\": \"{{variantMId}}\",\n    \"quantity\": 3\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nAsking for more than there is: the only time the number left is shown."
+          }
+        },
+        {
+          "name": "addCartItem: 2 of M",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.addCartItem;",
+                  "pm.test('7 items, 140 000', () => pm.expect([q.lines.length, q.itemCount, q.subtotal]).to.eql([2, 7, 140000]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddCartItem($token: String!, $input: CartItemInput!) {\n  addCartItem(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"variantId\": \"{{variantMId}}\",\n    \"quantity\": 2\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\n"
+          }
+        },
+        {
+          "name": "Failure: 21 of one item",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('the error names the field quantity', () => pm.expect(body.errors[0].extensions.details.fields).to.have.property('quantity'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddCartItem($token: String!, $input: CartItemInput!) {\n  addCartItem(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"variantId\": \"{{variantLId}}\",\n    \"quantity\": 21\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\n1 to 20 per item."
+          }
+        },
+        {
+          "name": "Failure: an item that does not exist",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is PRODUCT_UNAVAILABLE', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('PRODUCT_UNAVAILABLE'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AddCartItem($token: String!, $input: CartItemInput!) {\n  addCartItem(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"variantId\": \"000000000000000000000000\",\n    \"quantity\": 1\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\n"
+          }
+        },
+        {
+          "name": "Failure: delivery without a zone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('the error names the field zoneId', () => pm.expect(body.errors[0].extensions.details.fields).to.have.property('zoneId'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SetCartDelivery($token: String!, $input: CartDeliveryInput!) {\n  setCartDelivery(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"method\": \"DELIVERY\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\n"
+          }
+        },
+        {
+          "name": "setCartDelivery: the zone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.setCartDelivery;",
+                  "",
+                  "pm.test('140 000 + 5 000 delivery', () => pm.expect([q.delivery.fee, q.total]).to.eql([5000, 145000]));",
+                  "pm.test('both payment methods, ready for checkout', () => {",
+                  "  pm.expect(q.paymentMethods).to.eql(['ONLINE', 'PAY_ON_DELIVERY']);",
+                  "  pm.expect([q.issues, q.readyForCheckout]).to.eql([[], true]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SetCartDelivery($token: String!, $input: CartDeliveryInput!) {\n  setCartDelivery(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"method\": \"DELIVERY\",\n    \"zoneId\": \"{{cartZoneId}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nThe fee comes from the zone."
+          }
+        },
+        {
+          "name": "updateProduct: price 22 000",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('22 000', () => pm.expect(body.data.updateProduct.price).to.eql(22000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) {\n  updateProduct(id: $id, input: $input) {\n    id slug previousSlugs status name { sw en } price compareAtPrice cost\n    priceRange { min max } sizes\n    colours { id name { en } family hex photos { url thumbnailUrl } }\n    variants { id sku size colourId active price compareAtPrice cost priceOverride }\n  }\n}\n",
+                "variables": "{\n  \"id\": \"{{stockProductId}}\",\n  \"input\": {\n    \"price\": 22000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nStaff change the price while the shirts are in the cart."
+          }
+        },
+        {
+          "name": "quoteCart: the price change shows up",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.quoteCart;",
+                  "",
+                  "pm.test('both lines report 20 000 -> 22 000', () => {",
+                  "  pm.expect(q.issues.map(i => [i.code, i.seenUnitPrice, i.unitPrice])).to.eql([['PRICE_CHANGED', 20000, 22000], ['PRICE_CHANGED', 20000, 22000]]);",
+                  "});",
+                  "pm.test('quoted at 22 000: 154 000 + 5 000', () => pm.expect([q.subtotal, q.total]).to.eql([154000, 159000]));",
+                  "pm.test('not ready until the buyer accepts', () => pm.expect(q.readyForCheckout).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query QuoteCart($token: String!) {\n  quoteCart(token: $token) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nDone when: a price change shows up in the quote. Today's price is used, and the change is reported."
+          }
+        },
+        {
+          "name": "acceptCartChanges",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.acceptCartChanges;",
+                  "",
+                  "pm.test('no issues, ready, 159 000', () => pm.expect([q.issues, q.readyForCheckout, q.total]).to.eql([[], true, 159000]));",
+                  "pm.test('seen price is now 22 000', () => pm.expect(q.lines.map(l => l.seenUnitPrice)).to.eql([22000, 22000]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation AcceptCartChanges($token: String!) {\n  acceptCartChanges(token: $token) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nThe buyer has seen the new prices."
+          }
+        },
+        {
+          "name": "setCartItemQuantity: M to 0",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.setCartItemQuantity;",
+                  "pm.test('only L left', () => pm.expect(q.lines.map(l => l.size)).to.eql(['L']));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SetCartItemQuantity($token: String!, $input: CartItemQuantityInput!) {\n  setCartItemQuantity(token: $token, input: $input) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"input\": {\n    \"variantId\": \"{{variantMId}}\",\n    \"quantity\": 0\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\n0 removes the item."
+          }
+        },
+        {
+          "name": "Cleanup: archive the product",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('ARCHIVED', () => pm.expect(body.data.setProductStatus.status).to.eql('ARCHIVED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SetProductStatus($id: ID!, $status: ProductStatus!) {\n  setProductStatus(id: $id, status: $status) { id slug status publishedAt }\n}\n",
+                "variables": "{\n  \"id\": \"{{stockProductId}}\",\n  \"status\": \"ARCHIVED\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nWhile L is still in the cart."
+          }
+        },
+        {
+          "name": "quoteCart: no longer for sale",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.quoteCart;",
+                  "",
+                  "pm.test('UNAVAILABLE, not counted', () => {",
+                  "  pm.expect(q.issues.map(i => i.code)).to.eql(['UNAVAILABLE']);",
+                  "  pm.expect([q.lines[0].unitPrice, q.lines[0].productSlug, q.subtotal, q.readyForCheckout]).to.eql([null, null, 0, false]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query QuoteCart($token: String!) {\n  quoteCart(token: $token) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\nThe line stays so the buyer sees what happened, but it is left out of the total."
+          }
+        },
+        {
+          "name": "removeCartItem: L",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.removeCartItem;",
+                  "pm.test('empty', () => pm.expect([q.lines, q.paymentMethods]).to.eql([[], []]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation RemoveCartItem($token: String!, $variantId: ID!) {\n  removeCartItem(token: $token, variantId: $variantId) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\",\n  \"variantId\": \"{{variantLId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (no login; needs the cart token).\n\n"
+          }
+        },
+        {
+          "name": "Failure: a wrong token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is NOT_FOUND', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('NOT_FOUND'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query QuoteCart($token: String!) {\n  quoteCart(token: $token) { itemCount subtotal total paymentMethods readyForCheckout expiresAt\n    lines { variantId quantity sku size productName { sw en } productSlug colourName { sw en } colourHex thumbnailUrl\n            unitPrice seenUnitPrice lineTotal issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n    delivery { method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed }\n    issues { code variantId seenUnitPrice unitPrice quantityLeft } }\n}\n",
+                "variables": "{\n  \"token\": \"this-is-not-a-real-cart-token-0000000000\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nA wrong or expired token never says more than NOT_FOUND."
+          }
+        },
+        {
+          "name": "Failure: asking a cart for stock numbers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is GRAPHQL_VALIDATION_FAILED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('GRAPHQL_VALIDATION_FAILED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query CartStockNumbers($token: String!) {\n  quoteCart(token: $token) { lines { variantId onHand } }\n}\n",
+                "variables": "{\n  \"token\": \"{{cartToken}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nCart lines have no stock number fields."
+          }
+        },
+        {
+          "name": "Cleanup: switch off the zone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('inactive', () => pm.expect(body.data.updateDeliveryZone.active).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateDeliveryZone($id: ID!, $input: UpdateDeliveryZoneInput!) {\n  updateDeliveryZone(id: $id, input: $input) { id active }\n}\n",
+                "variables": "{\n  \"id\": \"{{cartZoneId}}\",\n  \"input\": {\n    \"active\": false\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Cleanup: deactivate the category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateCategory($id: ID!, $input: UpdateCategoryInput!) {\n  updateCategory(id: $id, input: $input) { id slug name { sw en } sortOrder active }\n}\n",
+                "variables": "{\n  \"id\": \"{{stockCategoryId}}\",\n  \"input\": {\n    \"active\": false\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        }
+      ]
     }
   ],
   "auth": {

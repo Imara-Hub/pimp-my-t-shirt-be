@@ -1064,3 +1064,58 @@ export function orderVariants(product: ProductRecord, variants: VariantRecord[])
       SIZES.indexOf(a.size) - SIZES.indexOf(b.size),
   );
 }
+
+// --- for sale (cart and checkout) -------------------------------------------------------------
+
+export interface SaleView extends VariantView {
+  /** Can be bought now: active variant of a published product in an active category. */
+  sellable: boolean;
+}
+
+/**
+ * The variants with their products and whether each can be bought now, by variant id (hex). The
+ * same visibility rule as the public product pages. Unknown ids are left out. Pass `session` inside
+ * a transaction.
+ */
+export async function loadSaleViews(
+  variantIds: readonly Types.ObjectId[],
+  session?: ClientSession,
+): Promise<Map<string, SaleView>> {
+  const options = session ? { session } : {};
+  const variants = await VariantModel.find({ _id: { $in: variantIds } }, null, options).lean<
+    VariantRecord[]
+  >();
+  const productIds = [...new Set(variants.map((v) => v.productId.toHexString()))].map(
+    (id) => new Types.ObjectId(id),
+  );
+  const products = await ProductModel.find({ _id: { $in: productIds } }, null, options).lean<
+    ProductRecord[]
+  >();
+  const categoryIds = [...new Set(products.map((p) => p.categoryId.toHexString()))].map(
+    (id) => new Types.ObjectId(id),
+  );
+  const activeCategories = new Set(
+    (
+      await CategoryModel.find(
+        { _id: { $in: categoryIds }, active: true },
+        { _id: 1 },
+        options,
+      ).lean<{ _id: Types.ObjectId }[]>()
+    ).map((c) => c._id.toHexString()),
+  );
+  const productById = new Map(products.map((p) => [p._id.toHexString(), p]));
+  const views = new Map<string, SaleView>();
+  for (const variant of variants) {
+    const product = productById.get(variant.productId.toHexString());
+    if (!product) continue;
+    views.set(variant._id.toHexString(), {
+      variant,
+      product,
+      sellable:
+        variant.active &&
+        product.status === ProductStatus.PUBLISHED &&
+        activeCategories.has(product.categoryId.toHexString()),
+    });
+  }
+  return views;
+}

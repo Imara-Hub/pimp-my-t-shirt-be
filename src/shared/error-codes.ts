@@ -77,6 +77,14 @@ export const ErrorCode = {
   DELIVERY_ZONE_UNAVAILABLE: 'DELIVERY_ZONE_UNAVAILABLE',
   /** Shop pickup is switched off. */
   PICKUP_UNAVAILABLE: 'PICKUP_UNAVAILABLE',
+
+  // Feature 9: cart
+  /** The product or variant is not for sale (draft, archived or switched off). */
+  PRODUCT_UNAVAILABLE: 'PRODUCT_UNAVAILABLE',
+  /** Fewer available than asked for; details.available says how many can be bought. */
+  NOT_ENOUGH_STOCK: 'NOT_ENOUGH_STOCK',
+  /** Too many lines in the cart, or too many of one item (details.max). */
+  CART_LIMIT: 'CART_LIMIT',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

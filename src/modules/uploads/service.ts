@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { newSecretToken, sha256Hex } from '../../lib/secret-token.js';
 import { fileTypeFromBuffer } from 'file-type';
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
@@ -6,7 +7,7 @@ import type { StaffActor } from '../../graphql/require-staff.js';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { toWebpVariants, UnreadableImageError } from '../../lib/images.js';
 import { logger } from '../../lib/logger.js';
-import { AttemptLimiter } from '../../lib/rate-limit.js';
+import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { getStorage } from '../../providers/storage/index.js';
 import type { PresignedUpload, SignedDownload } from '../../providers/storage/types.js';
@@ -76,7 +77,7 @@ const RequestDesignUploadInput = z.object({
   fileName: zFileName,
 });
 
-const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
+const hashKey = sha256Hex;
 
 const uploadNotFound = () => notFound('Upload');
 
@@ -153,9 +154,9 @@ export async function requestDesignUpload(
   const input = parseInput(RequestDesignUploadInput, rawInput);
   const rule = UPLOAD_RULES.CUSTOMER_DESIGN;
   checkDeclared(rule, input.contentType, input.size);
-  await uploadLimits.designRequestsByIp.hit(meta.ip ?? 'unknown-ip');
+  await uploadLimits.designRequestsByIp.hit(ipKey(meta.ip));
 
-  const uploadKey = randomBytes(24).toString('base64url');
+  const uploadKey = newSecretToken(24);
   const { upload, target } = await createUpload({
     purpose: UploadPurpose.CUSTOMER_DESIGN,
     fileName: input.fileName,
@@ -398,7 +399,7 @@ export async function completeDesignUpload(
     z.object({ uploadId: zObjectId, uploadKey: z.string().min(1).max(100) }),
     rawArgs,
   );
-  await uploadLimits.designCompletesByIp.hit(meta.ip ?? 'unknown-ip');
+  await uploadLimits.designCompletesByIp.hit(ipKey(meta.ip));
   const id = new Types.ObjectId(args.uploadId);
   const upload = await UploadModel.findById(id).lean<UploadRecord>();
   if (

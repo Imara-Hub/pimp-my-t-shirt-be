@@ -208,6 +208,23 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
 - **Storefront**: public `deliveryOptions` lists active zones, pickup and the free-delivery amount, for
   display. `devQuoteDelivery` (development only) shows the server's quote in Postman.
 
+### Cart
+
+- **Guest carts** (`src/modules/cart/`): `createCart` returns a 32-byte random token once; only its
+  sha256 is stored (`src/lib/secret-token.ts`). A wrong or expired token gives `NOT_FOUND`. Carts are
+  deleted 30 days after their last change (TTL index). A cart never holds stock.
+- **Lines**: `addCartItem` (adds to an existing line), `setCartItemQuantity` (0 removes),
+  `removeCartItem`. At most 20 of one item and 50 different items. Only items for sale (active variant,
+  published product, active category) can be added; asking for more than there is gives
+  `NOT_ENOUGH_STOCK` with the number left, the only place a stock number reaches a buyer.
+- **`quoteCart`** works everything out again from today's data: prices, stock, delivery
+  (`quoteDelivery`), total and payment methods (`ONLINE`, plus `PAY_ON_DELIVERY` when the delivery quote
+  allows it). Issues: `PRICE_CHANGED`, `OUT_OF_STOCK`, `NOT_ENOUGH_STOCK`, `UNAVAILABLE`,
+  `DELIVERY_UNAVAILABLE`. `acceptCartChanges` takes the new prices; `readyForCheckout` needs items, a
+  delivery option and no issues.
+- **Limits per IP** (per 10 minutes): 120 new carts and 1 200 changes, generous because buyers on one
+  mobile carrier share IPs.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

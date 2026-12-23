@@ -242,6 +242,37 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER', 'MANAGER'],
     source: `mutation { updateDeliveryZone(id: "${UNKNOWN_ID}", input: { fee: 1 }) { id } }`,
   },
+  {
+    field: 'Query.quoteCart',
+    roles: [],
+    source: `{ quoteCart(token: "${'x'.repeat(40)}") { total } }`,
+  },
+  { field: 'Mutation.createCart', roles: [], source: 'mutation { createCart { token } }' },
+  {
+    field: 'Mutation.addCartItem',
+    roles: [],
+    source: `mutation { addCartItem(token: "x", input: { variantId: "${UNKNOWN_ID}", quantity: 1 }) { total } }`,
+  },
+  {
+    field: 'Mutation.setCartItemQuantity',
+    roles: [],
+    source: `mutation { setCartItemQuantity(token: "x", input: { variantId: "${UNKNOWN_ID}", quantity: 0 }) { total } }`,
+  },
+  {
+    field: 'Mutation.removeCartItem',
+    roles: [],
+    source: `mutation { removeCartItem(token: "x", variantId: "${UNKNOWN_ID}") { total } }`,
+  },
+  {
+    field: 'Mutation.setCartDelivery',
+    roles: [],
+    source: 'mutation { setCartDelivery(token: "x", input: { method: PICKUP }) { total } }',
+  },
+  {
+    field: 'Mutation.acceptCartChanges',
+    roles: [],
+    source: 'mutation { acceptCartChanges(token: "x") { total } }',
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',
