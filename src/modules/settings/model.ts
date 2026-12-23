@@ -1,4 +1,4 @@
-import mongoose, { Schema } from 'mongoose';
+import mongoose, { Schema, type Types } from 'mongoose';
 
 export interface LocalizedText {
   sw: string;
@@ -17,8 +17,10 @@ export interface ShopContacts {
 export interface ShopSettingsRecord {
   _id: 'shop';
   name: LocalizedText;
-  /** https link for now; Feature 4 switches it to an uploaded image. */
-  logoUrl: string | null;
+  /** The SHOP_LOGO upload in use, and the public keys of its WebP versions (URLs are built on read). */
+  logoUploadId: Types.ObjectId | null;
+  logoKey: string | null;
+  logoThumbnailKey: string | null;
   contacts: ShopContacts;
   pickupAddress: LocalizedText | null;
   /** How long an unpaid or unconfirmed order holds stock. */
@@ -37,7 +39,9 @@ export const SETTINGS_ENTITY = 'ShopSettings';
 
 export const DEFAULT_SETTINGS: Omit<ShopSettingsRecord, '_id' | 'createdAt' | 'updatedAt'> = {
   name: { sw: 'Pimp My T-shirt', en: 'Pimp My T-shirt' },
-  logoUrl: null,
+  logoUploadId: null,
+  logoKey: null,
+  logoThumbnailKey: null,
   contacts: { phone: null, whatsapp: null, email: null, instagram: null, tiktok: null },
   pickupAddress: null,
   holdMinutes: 10,
@@ -66,7 +70,9 @@ const settingsSchema = new Schema<ShopSettingsRecord>(
   {
     _id: { type: String, required: true },
     name: { type: localizedText, required: true },
-    logoUrl: { type: String, default: null },
+    logoUploadId: { type: Schema.Types.ObjectId, ref: 'Upload', default: null },
+    logoKey: { type: String, default: null },
+    logoThumbnailKey: { type: String, default: null },
     contacts: { type: contacts, required: true },
     pickupAddress: { type: localizedText, default: null },
     holdMinutes: { type: Number, required: true, min: 5, max: 60 },

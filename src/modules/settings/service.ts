@@ -6,11 +6,13 @@ import { parseInput } from '../../lib/validate.js';
 import {
   zE164Phone,
   zEmail,
-  zHttpsUrl,
   zLocalizedText,
   zMoneyTzs,
+  zObjectId,
   zSocialHandle,
 } from '../../shared/schemas.js';
+import { attachUpload, detachUpload, variantKey } from '../uploads/service.js';
+import { UploadPurpose } from '../uploads/rules.js';
 import { recordChange, type Actor } from '../audit/service.js';
 import {
   DEFAULT_SETTINGS,
@@ -27,7 +29,8 @@ import {
 const UpdateSettingsInput = z
   .object({
     name: zLocalizedText(100).optional(),
-    logoUrl: zHttpsUrl.nullable().optional(),
+    /** A READY SHOP_LOGO upload (requestImageUpload + completeImageUpload), or null to remove the logo. */
+    logoUploadId: zObjectId.nullable().optional(),
     contacts: z
       .object({
         phone: zE164Phone.nullable().optional(),
@@ -72,6 +75,7 @@ function toSet(input: z.output<typeof UpdateSettingsInput>): Record<string, unkn
   const set: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {
     if (value === undefined) continue;
+    if (key === 'logoUploadId') continue; // handled by applyLogo
     if (key === 'contacts' && value) {
       for (const [field, v] of Object.entries(value as Record<string, unknown>)) {
         if (v !== undefined) set[`contacts.${field}`] = v;
@@ -83,18 +87,48 @@ function toSet(input: z.output<typeof UpdateSettingsInput>): Record<string, unkn
   return set;
 }
 
+const LOGO_OWNER = { type: SETTINGS_ENTITY, id: SETTINGS_ID };
+
+/** Attaches the new logo upload (or clears the logo) and frees the one it replaces. */
+async function applyLogo(
+  logoUploadId: string | null,
+  before: ShopSettingsRecord,
+  set: Record<string, unknown>,
+  session: ClientSession,
+): Promise<void> {
+  if (logoUploadId === null) {
+    Object.assign(set, { logoUploadId: null, logoKey: null, logoThumbnailKey: null });
+  } else {
+    const upload = await attachUpload(
+      { uploadId: logoUploadId, purpose: UploadPurpose.SHOP_LOGO, owner: LOGO_OWNER },
+      session,
+    );
+    Object.assign(set, {
+      logoUploadId: upload._id,
+      logoKey: variantKey(upload, 'large'),
+      logoThumbnailKey: variantKey(upload, 'thumb'),
+    });
+  }
+  if (before.logoUploadId && before.logoUploadId.toString() !== logoUploadId) {
+    await detachUpload(before.logoUploadId, session);
+  }
+}
+
 /** OWNER changes settings. The change and its audit entry are saved in one transaction. */
 export async function updateSettings(actor: Actor, rawInput: unknown): Promise<ShopSettingsRecord> {
   const input = parseInput(UpdateSettingsInput, rawInput);
-  const set = toSet(input);
 
   return withTransaction(async (session) => {
+    const set = toSet(input);
     const before = await getSettings(session);
+    if (input.logoUploadId !== undefined) {
+      await applyLogo(input.logoUploadId, before, set, session);
+    }
     if (Object.keys(set).length === 0) return before;
     const after = (await ShopSettingsModel.findOneAndUpdate(
       { _id: SETTINGS_ID },
       { $set: set },
-      { new: true, runValidators: true, session },
+      { returnDocument: 'after', runValidators: true, session },
     ).lean<ShopSettingsRecord>())!;
     await recordChange(
       {

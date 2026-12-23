@@ -269,7 +269,7 @@ export async function changePassword(
         $set: { passwordHash, mustChangePassword: false, passwordChangedAt: new Date() },
         $inc: { tokenVersion: 1 },
       },
-      { session, new: true },
+      { session, returnDocument: 'after' },
     ).lean<StaffRecord>();
     if (!updated) throw new AppError(ErrorCode.UNAUTHENTICATED, 'Login required');
     await revokeAllSessions(updated._id, RevokeReason.PASSWORD_CHANGED, session);

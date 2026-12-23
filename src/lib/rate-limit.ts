@@ -19,6 +19,7 @@ export class AttemptLimiter {
     private readonly name: string,
     private readonly maxAttempts: number,
     private readonly windowSeconds: number,
+    private readonly message = 'Too many failed attempts. Try again later.',
   ) {}
 
   private get store(): RateLimiterMongo {
@@ -42,13 +43,9 @@ export class AttemptLimiter {
       await this.store.consume(AttemptLimiter.key(rawKey));
     } catch (err) {
       if (!(err instanceof RateLimiterRes)) throw err;
-      throw new AppError(
-        ErrorCode.TOO_MANY_REQUESTS,
-        'Too many failed attempts. Try again later.',
-        {
-          retryAfterSeconds: Math.max(1, Math.ceil(err.msBeforeNext / 1000)),
-        },
-      );
+      throw new AppError(ErrorCode.TOO_MANY_REQUESTS, this.message, {
+        retryAfterSeconds: Math.max(1, Math.ceil(err.msBeforeNext / 1000)),
+      });
     }
   }
 

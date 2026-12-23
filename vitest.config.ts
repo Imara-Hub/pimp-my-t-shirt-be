@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 
 const require = createRequire(import.meta.url);
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   resolve: {
     // graphql 17 ships a separate "development" build. Vite would pick it for our code while
     // libraries in node_modules load the normal build, giving two graphql copies ("another realm").
@@ -23,8 +23,13 @@ export default defineConfig({
       // Tests talk plain HTTP; the production defaults (none + secure) are covered in cookies.test.ts.
       COOKIE_SAMESITE: 'lax',
       COOKIE_SECURE: 'false',
+      // Each test file points storage at its own temp folder (test/helpers/storage.ts).
+      STORAGE_DRIVER: 'local',
+      LOCAL_STORAGE_DIR: '.storage-test-unused',
+      // `yarn test:s3` (vitest --mode s3): run the S3 adapter test against the local SeaweedFS.
+      ...(mode === 's3' ? { S3_TEST_ENDPOINT: 'http://localhost:8333' } : {}),
     },
     testTimeout: 30_000,
     hookTimeout: 120_000,
   },
-});
+}));

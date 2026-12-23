@@ -11,7 +11,10 @@ type ShopContacts {
 "What the storefront shows about the shop."
 type ShopInfo {
   name: LocalizedText!
+  "WebP, up to 800 px."
   logoUrl: String
+  "WebP, up to 200 px."
+  logoThumbnailUrl: String
   contacts: ShopContacts!
   pickupAddress: LocalizedText
 }
@@ -20,6 +23,8 @@ type ShopInfo {
 type ShopSettings {
   name: LocalizedText!
   logoUrl: String
+  logoThumbnailUrl: String
+  logoUploadId: ID
   contacts: ShopContacts!
   pickupAddress: LocalizedText
   "Minutes an order holds stock while waiting for payment or SMS confirmation."
@@ -40,10 +45,11 @@ input ShopContactsInput {
   tiktok: String
 }
 
-"Leave a field out to keep it. Send null to clear logoUrl, pickupAddress, a contact or payOnDeliveryMaxAmount."
+"Leave a field out to keep it. Send null to clear logoUploadId, pickupAddress, a contact or payOnDeliveryMaxAmount."
 input UpdateShopSettingsInput {
   name: LocalizedTextInput
-  logoUrl: String
+  "A READY SHOP_LOGO upload (requestImageUpload, then completeImageUpload). Null removes the logo."
+  logoUploadId: ID
   contacts: ShopContactsInput
   pickupAddress: LocalizedTextInput
   holdMinutes: Int

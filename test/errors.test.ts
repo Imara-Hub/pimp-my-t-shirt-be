@@ -1,10 +1,12 @@
 import type { IResolvers } from '@graphql-tools/utils';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { baseResolvers } from '../src/graphql/base.resolvers.js';
+import { buildContext } from '../src/graphql/context.js';
 import { AppError } from '../src/graphql/errors.js';
 import { buildSchema, loadTypeDefs } from '../src/graphql/schema.js';
 import { createApp } from '../src/http/app.js';
+import { logger } from '../src/lib/logger.js';
 import { gql } from './helpers/graphql.js';
 
 const schema = buildSchema({
@@ -42,6 +44,22 @@ describe('GraphQL error format', () => {
       path: ['expected'],
       extensions: { code: 'NOT_FOUND', details: { id: 'x1' } },
     });
+  });
+
+  it('the context has no `log`, so Yoga does not log expected client errors through pino', async () => {
+    expect('log' in (await buildContext())).toBe(false);
+  });
+
+  it('expected errors are not logged as errors; unexpected ones are logged once', async () => {
+    const error = vi.spyOn(logger, 'error');
+    try {
+      await gql(app, '{ expected }');
+      expect(error).not.toHaveBeenCalled();
+      await gql(app, '{ unexpected }');
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('unexpected errors are masked as INTERNAL_ERROR with the request id and no internals', async () => {

@@ -39,7 +39,8 @@ describe('defaults', () => {
       depositPercent: 50,
       payOnDeliveryEnabled: true,
       payOnDeliveryMaxAmount: null,
-      logoUrl: null,
+      logoUploadId: null,
+      logoKey: null,
       pickupAddress: null,
     });
     expect(s.name).toEqual(DEFAULT_SETTINGS.name);
@@ -116,12 +117,11 @@ describe('updateSettings', () => {
   it('null clears an optional field; social handles drop the @', async () => {
     const owner = await insertStaff('OWNER');
     await updateSettings(actorOf(owner), {
-      logoUrl: 'https://cdn.example.com/logo.png',
       pickupAddress: { sw: 'Kariakoo, Dar es Salaam', en: 'Kariakoo, Dar es Salaam' },
       contacts: { instagram: '@pimpmytshirt' },
     });
-    const s = await updateSettings(actorOf(owner), { logoUrl: null, pickupAddress: null });
-    expect(s.logoUrl).toBeNull();
+    const s = await updateSettings(actorOf(owner), { logoUploadId: null, pickupAddress: null });
+    expect(s.logoUploadId).toBeNull();
     expect(s.pickupAddress).toBeNull();
     expect(s.contacts.instagram).toBe('pimpmytshirt');
   });
@@ -157,8 +157,7 @@ describe('updateSettings', () => {
     [{ payOnDeliveryEnabled: null }, 'payOnDeliveryEnabled'],
     [{ payOnDeliveryMaxAmount: -1 }, 'payOnDeliveryMaxAmount'],
     [{ payOnDeliveryMaxAmount: 1500.5 }, 'payOnDeliveryMaxAmount'],
-    [{ logoUrl: 'http://example.com/logo.png' }, 'logoUrl'],
-    [{ logoUrl: 'javascript:alert(1)' }, 'logoUrl'],
+    [{ logoUploadId: 'not-an-id' }, 'logoUploadId'],
     [{ name: { sw: '', en: 'x' } }, 'name.sw'],
     [{ name: null }, 'name'],
     [{ contacts: { phone: '0712345678' } }, 'contacts.phone'],
@@ -185,6 +184,13 @@ describe('updateSettings', () => {
     expect(new Set(entries.map((e) => (e.after as { holdMinutes: number }).holdMinutes))).toEqual(
       new Set(values),
     );
+  });
+
+  it('rejects the removed logoUrl input', async () => {
+    const owner = await insertStaff('OWNER');
+    await expect(
+      updateSettings(actorOf(owner), { logoUrl: 'https://cdn.example.com/logo.png' }),
+    ).rejects.toMatchObject({ code: 'BAD_USER_INPUT' });
   });
 
   it('rejects unknown fields', async () => {
@@ -240,7 +246,13 @@ describe('over GraphQL', () => {
     const shopInfo = buildSchema().getType('ShopInfo');
     if (!isObjectType(shopInfo)) throw new Error('ShopInfo missing');
     const fields = Object.keys(shopInfo.getFields());
-    expect(fields.sort()).toEqual(['contacts', 'logoUrl', 'name', 'pickupAddress']);
+    expect(fields.sort()).toEqual([
+      'contacts',
+      'logoThumbnailUrl',
+      'logoUrl',
+      'name',
+      'pickupAddress',
+    ]);
     const sneaky = await gql(app, `{ shop { holdMinutes } }`);
     expect(sneaky.body.errors?.[0]?.message).toMatch(/holdMinutes/);
   });

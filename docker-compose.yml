@@ -1,4 +1,5 @@
-# Local development MongoDB: single-node replica set (needed for transactions).
+# Local development: MongoDB as a single-node replica set (needed for transactions), and
+# SeaweedFS as a local S3 stand-in for Cloudflare R2. Run `yarn storage:init` once to create the buckets.
 services:
   mongo:
     image: mongo:8.0
@@ -21,5 +22,25 @@ services:
       retries: 30
       start_period: 5s
 
+  storage:
+    image: chrislusf/seaweedfs:4.59
+    container_name: pimp-my-t-shirt-storage
+    # S3 API on :8333. Dev-only credentials and anonymous read of pmt-public: docker/seaweedfs/s3.json
+    command:
+      [
+        'server',
+        '-s3',
+        '-s3.port=8333',
+        '-s3.config=/etc/seaweedfs/s3.json',
+        '-dir=/data',
+        '-master.volumeSizeLimitMB=256',
+      ]
+    ports:
+      - '8333:8333'
+    volumes:
+      - storage-data:/data
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+
 volumes:
   mongo-data:
+  storage-data:

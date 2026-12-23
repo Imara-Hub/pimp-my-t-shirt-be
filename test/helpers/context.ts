@@ -1,6 +1,5 @@
 import type { GraphQLContext, StaffPrincipal } from '../../src/graphql/context.js';
 import { createLoaders } from '../../src/graphql/loaders.js';
-import { logger } from '../../src/lib/logger.js';
 import type { StaffRole } from '../../src/shared/roles.js';
 
 export function principal(
@@ -17,7 +16,6 @@ export function testContext(
 ): GraphQLContext {
   return {
     requestId: 'test-request',
-    log: logger,
     staff,
     authError,
     http: {

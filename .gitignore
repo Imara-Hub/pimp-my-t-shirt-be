@@ -14,3 +14,4 @@ postman/*.postman_environment.json
 !postman/*.example.json
 newman/
 .vscode/
+.storage*/

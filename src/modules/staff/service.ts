@@ -7,10 +7,10 @@ import { isDuplicateKeyError } from '../../lib/mongo-errors.js';
 import { generateTemporaryPassword, hashPassword } from '../../lib/password.js';
 import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
 import { withTransaction } from '../../lib/transactions.js';
-import { parseInput } from '../../lib/validate.js';
+import { parseInput, toObjectId } from '../../lib/validate.js';
 import { ErrorCode } from '../../shared/error-codes.js';
 import { StaffRole, StaffStatus } from '../../shared/roles.js';
-import { zEmail, zObjectId, zPageArgs, zStaffRole, zStaffStatus } from '../../shared/schemas.js';
+import { zEmail, zPageArgs, zStaffRole, zStaffStatus } from '../../shared/schemas.js';
 import { auditSnapshot, recordAudit, recordChange, type Actor } from '../audit/service.js';
 import { RevokeReason } from '../auth/model.js';
 import { revokeAllSessions } from '../auth/service.js';
@@ -30,10 +30,6 @@ const ListStaffArgs = zPageArgs.extend({
 export interface StaffWithTemporaryPassword {
   staff: StaffRecord;
   temporaryPassword: string;
-}
-
-function toObjectId(id: unknown, field = 'id'): Types.ObjectId {
-  return new Types.ObjectId(parseInput(z.object({ [field]: zObjectId }), { [field]: id })[field]);
 }
 
 const notFound = () => new AppError(ErrorCode.NOT_FOUND, 'Staff member not found');
@@ -151,7 +147,7 @@ async function updateStaffAudited(
     if (!before) throw notFound();
     const after = await StaffModel.findOneAndUpdate({ _id: id }, change.update, {
       session,
-      new: true,
+      returnDocument: 'after',
     }).lean<StaffRecord>();
     if (!after) throw notFound();
     if (change.guardOwners) await assertAnActiveOwnerRemains(session);
@@ -221,7 +217,7 @@ export async function resetStaffPassword(
         $set: { passwordHash, mustChangePassword: true, passwordChangedAt: new Date() },
         $inc: { tokenVersion: 1 },
       },
-      { session, new: true },
+      { session, returnDocument: 'after' },
     ).lean<StaffRecord>();
     if (!updated) throw notFound();
     await revokeAllSessions(staffId, RevokeReason.PASSWORD_RESET, session);

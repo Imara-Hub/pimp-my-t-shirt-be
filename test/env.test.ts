@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { EnvError, parseEnv } from '../src/config/env.js';
 
+const s3 = {
+  S3_ENDPOINT: 'http://localhost:8333',
+  S3_ACCESS_KEY_ID: 'key-id',
+  S3_SECRET_ACCESS_KEY: 'key-secret',
+  S3_PUBLIC_BUCKET: 'pmt-public',
+  S3_PRIVATE_BUCKET: 'pmt-private',
+  S3_PUBLIC_BASE_URL: 'http://localhost:8333/pmt-public',
+};
+
 const valid = {
   MONGODB_URI: 'mongodb://localhost:27017/pimp_dev?directConnection=true',
   JWT_ACCESS_SECRET: 'x'.repeat(32),
+  ...s3,
 };
 
 describe('env validation', () => {
@@ -21,7 +31,19 @@ describe('env validation', () => {
       BCRYPT_COST: 12,
       COOKIE_SAMESITE: 'none',
       COOKIE_SECURE: true,
+      STORAGE_DRIVER: 's3',
+      ...s3,
+      S3_REGION: 'auto',
+      S3_FORCE_PATH_STYLE: false,
+      LOCAL_STORAGE_DIR: '.storage',
     });
+  });
+
+  it('local storage needs no S3 settings outside production', () => {
+    const { MONGODB_URI, JWT_ACCESS_SECRET } = valid;
+    expect(
+      parseEnv({ MONGODB_URI, JWT_ACCESS_SECRET, STORAGE_DRIVER: 'local' }).STORAGE_DRIVER,
+    ).toBe('local');
   });
 
   it('coerces PORT from a string', () => {
@@ -46,6 +68,11 @@ describe('env validation', () => {
     ['PORT out of range', { ...valid, PORT: '70000' }],
     ['unknown NODE_ENV', { ...valid, NODE_ENV: 'staging' }],
     ['unknown LOG_LEVEL', { ...valid, LOG_LEVEL: 'loud' }],
+    ['local storage in production', { ...valid, NODE_ENV: 'production', STORAGE_DRIVER: 'local' }],
+    ['s3 storage without S3_ENDPOINT', { ...valid, S3_ENDPOINT: '' }],
+    ['s3 storage without the secret key', { ...valid, S3_SECRET_ACCESS_KEY: '' }],
+    ['the same bucket for public and private', { ...valid, S3_PRIVATE_BUCKET: 'pmt-public' }],
+    ['an S3_PUBLIC_BASE_URL that is not a URL', { ...valid, S3_PUBLIC_BASE_URL: 'cdn' }],
   ])('rejects %s', (_label, source) => {
     expect(() => parseEnv(source)).toThrow(EnvError);
   });

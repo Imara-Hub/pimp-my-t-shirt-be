@@ -1,5 +1,20 @@
 import { z } from 'zod';
 
+/** An optional string where an empty value means "not set". */
+const optionalString = z
+  .string()
+  .optional()
+  .transform((v) => (v ? v : undefined));
+
+const S3_REQUIRED = [
+  'S3_ENDPOINT',
+  'S3_ACCESS_KEY_ID',
+  'S3_SECRET_ACCESS_KEY',
+  'S3_PUBLIC_BUCKET',
+  'S3_PRIVATE_BUCKET',
+  'S3_PUBLIC_BASE_URL',
+] as const;
+
 const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -22,10 +37,21 @@ const EnvSchema = z
     BCRYPT_COST: z.coerce.number().int().min(4).max(15).default(12),
     COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('none'),
     COOKIE_SECURE: z.stringbool().default(true),
-    COOKIE_DOMAIN: z
-      .string()
-      .optional()
-      .transform((v) => (v ? v : undefined)),
+    COOKIE_DOMAIN: optionalString,
+
+    // File storage (Feature 4)
+    STORAGE_DRIVER: z.enum(['s3', 'local']).default('s3'),
+    S3_ENDPOINT: optionalString.pipe(z.url().optional()),
+    S3_REGION: z.string().min(1).default('auto'),
+    S3_ACCESS_KEY_ID: optionalString,
+    S3_SECRET_ACCESS_KEY: optionalString,
+    S3_PUBLIC_BUCKET: optionalString,
+    S3_PRIVATE_BUCKET: optionalString,
+    S3_PUBLIC_BASE_URL: optionalString.pipe(z.url().optional()),
+    S3_FORCE_PATH_STYLE: z.stringbool().default(false),
+    LOCAL_STORAGE_DIR: z.string().min(1).default('.storage'),
+    /** How clients reach this API, for local storage links. Defaults to http://localhost:PORT. */
+    LOCAL_STORAGE_BASE_URL: optionalString.pipe(z.url().optional()),
   })
   .refine((env) => env.COOKIE_SAMESITE !== 'none' || env.COOKIE_SECURE, {
     message: 'must be true when COOKIE_SAMESITE=none (browsers reject the cookie otherwise)',
@@ -38,6 +64,28 @@ const EnvSchema = z
   .refine((env) => env.NODE_ENV !== 'production' || env.BCRYPT_COST >= 10, {
     message: 'must be at least 10 in production',
     path: ['BCRYPT_COST'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || env.STORAGE_DRIVER === 's3', {
+    message: 'must be s3 in production (local storage is for tests only)',
+    path: ['STORAGE_DRIVER'],
+  })
+  .superRefine((env, ctx) => {
+    if (env.STORAGE_DRIVER !== 's3') return;
+    for (const name of S3_REQUIRED) {
+      if (!env[name])
+        ctx.addIssue({
+          code: 'custom',
+          message: 'is required when STORAGE_DRIVER=s3',
+          path: [name],
+        });
+    }
+    if (env.S3_PUBLIC_BUCKET && env.S3_PUBLIC_BUCKET === env.S3_PRIVATE_BUCKET) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'must differ from S3_PUBLIC_BUCKET',
+        path: ['S3_PRIVATE_BUCKET'],
+      });
+    }
   });
 
 export type Env = z.infer<typeof EnvSchema>;

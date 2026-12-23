@@ -1,0 +1,15 @@
+{
+  "identities": [
+    {
+      "name": "app",
+      "credentials": [
+        {
+          "accessKey": "local-dev-access-key",
+          "secretKey": "local-dev-secret-key-not-for-production"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    { "name": "anonymous", "actions": ["Read:pmt-public", "Read:pmt-test-public"] }
+  ]
+}

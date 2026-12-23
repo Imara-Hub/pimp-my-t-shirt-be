@@ -88,6 +88,34 @@ const OPERATIONS: Operation[] = [
     source: 'mutation { updateShopSettings(input: { depositPercent: 150 }) { depositPercent } }',
   },
   {
+    field: 'Query.designDownloadUrl',
+    roles: ['OWNER', 'MANAGER', 'PRINT_OPERATOR'],
+    source: `{ designDownloadUrl(uploadId: "${UNKNOWN_ID}") { url } }`,
+  },
+  {
+    field: 'Mutation.requestImageUpload',
+    roles: ['OWNER', 'MANAGER'],
+    // Invalid on purpose (size 0): allowed roles get BAD_USER_INPUT, nothing is created.
+    source:
+      'mutation { requestImageUpload(input: { purpose: PRODUCT_PHOTO, contentType: "image/png", size: 0, fileName: "a.png" }) { uploadId } }',
+  },
+  {
+    field: 'Mutation.completeImageUpload',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { completeImageUpload(uploadId: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Mutation.requestDesignUpload',
+    roles: [],
+    source:
+      'mutation { requestDesignUpload(input: { contentType: "text/html", size: 10, fileName: "a.html" }) { uploadId } }',
+  },
+  {
+    field: 'Mutation.completeDesignUpload',
+    roles: [],
+    source: `mutation { completeDesignUpload(uploadId: "${UNKNOWN_ID}", uploadKey: "x") { id } }`,
+  },
+  {
     field: 'Query.auditLog',
     roles: ['OWNER', 'MANAGER'],
     source: '{ auditLog { edges { node { action actor { id } } } } }',

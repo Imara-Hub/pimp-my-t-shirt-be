@@ -16,6 +16,8 @@ const config: CodegenConfig = {
           AuditEntry: '../../modules/audit/model.js#AuditEntryRecord',
           ShopSettings: '../../modules/settings/model.js#ShopSettingsRecord',
           ShopInfo: '../../modules/settings/model.js#ShopSettingsRecord',
+          ImageUpload: '../../modules/uploads/model.js#UploadRecord',
+          DesignUpload: '../../modules/uploads/model.js#UploadRecord',
         },
       },
     },

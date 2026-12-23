@@ -29,6 +29,18 @@ export const ErrorCode = {
   EMAIL_TAKEN: 'EMAIL_TAKEN',
   /** The change would leave no active OWNER. */
   LAST_OWNER: 'LAST_OWNER',
+
+  // Feature 4: uploads
+  /** The file's real content is not an allowed type for this upload (extension and declared type are ignored). */
+  INVALID_FILE_TYPE: 'INVALID_FILE_TYPE',
+  /** The stored file is not the size declared when the upload was requested. */
+  FILE_SIZE_MISMATCH: 'FILE_SIZE_MISMATCH',
+  /** completeUpload was called before the file was uploaded. */
+  UPLOAD_NOT_RECEIVED: 'UPLOAD_NOT_RECEIVED',
+  /** Another request is processing this upload right now; retry shortly. */
+  UPLOAD_PROCESSING: 'UPLOAD_PROCESSING',
+  /** The upload cannot be used here: not ready, wrong kind, or already used elsewhere. */
+  UPLOAD_NOT_USABLE: 'UPLOAD_NOT_USABLE',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

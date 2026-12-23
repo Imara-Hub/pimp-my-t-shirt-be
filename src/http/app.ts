@@ -1,7 +1,9 @@
 import cookieParser from 'cookie-parser';
 import express, { type Express, type RequestHandler } from 'express';
 import type { GraphQLSchema } from 'graphql';
+import { getEnv } from '../config/env.js';
 import { createYogaServer } from '../graphql/yoga.js';
+import { createDevStorageRouter } from './dev-storage.router.js';
 import { errorHandler, notFoundHandler } from './errors.js';
 import { healthHandler } from './health.js';
 import { requestContext } from './request-context.middleware.js';
@@ -24,6 +26,9 @@ export function createApp(options: AppOptions = {}): Express {
   app.use('/webhooks', createWebhooksRouter(options.webhookHandlers));
 
   app.get('/health', healthHandler);
+
+  // Stand-in for S3 when STORAGE_DRIVER=local (never in production). Streams bodies itself.
+  if (getEnv().STORAGE_DRIVER === 'local') app.use('/dev-storage', createDevStorageRouter());
 
   // Reads the refresh cookie for /graphql. Does not touch the body.
   app.use(cookieParser());

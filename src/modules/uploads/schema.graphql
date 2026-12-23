@@ -1,0 +1,106 @@
+"Kinds of image staff can upload. Customer designs use requestDesignUpload."
+enum ImageUploadPurpose {
+  PRODUCT_PHOTO
+  "OWNER only."
+  SHOP_LOGO
+}
+
+enum UploadStatus {
+  PENDING
+  PROCESSING
+  READY
+  REJECTED
+}
+
+type UploadHeader {
+  name: String!
+  value: String!
+}
+
+"""
+Where to send the file: PUT the raw file bytes to `url` with exactly these headers before
+`expiresAt`. The file must be exactly the declared size (the browser sets Content-Length).
+"""
+type UploadTarget {
+  uploadId: ID!
+  url: String!
+  method: String!
+  headers: [UploadHeader!]!
+  expiresAt: DateTime!
+  maxBytes: Int!
+}
+
+type DesignUploadTarget {
+  uploadId: ID!
+  "Keep this: it is needed to complete the upload and to use it in an order. It is shown only once."
+  uploadKey: String!
+  url: String!
+  method: String!
+  headers: [UploadHeader!]!
+  expiresAt: DateTime!
+  maxBytes: Int!
+}
+
+"A processed photo or logo: WebP versions in the public bucket."
+type ImageUpload {
+  id: ID!
+  purpose: ImageUploadPurpose!
+  status: UploadStatus!
+  "The real type found in the file (the original, before conversion)."
+  contentType: String
+  size: Int
+  width: Int
+  height: Int
+  "Up to 1600 px (logo: 800 px), WebP."
+  url: String
+  "Up to 400 px (logo: 200 px), WebP."
+  thumbnailUrl: String
+  createdAt: DateTime!
+}
+
+"A customer design, kept unchanged in the private bucket."
+type DesignUpload {
+  id: ID!
+  status: UploadStatus!
+  contentType: String
+  size: Int
+  fileName: String!
+  createdAt: DateTime!
+}
+
+type SignedDownload {
+  url: String!
+  expiresAt: DateTime!
+}
+
+input RequestImageUploadInput {
+  purpose: ImageUploadPurpose!
+  "image/jpeg, image/png or image/webp"
+  contentType: String!
+  "Exact size in bytes, at most 10 MB."
+  size: Int!
+  fileName: String!
+}
+
+input RequestDesignUploadInput {
+  "image/jpeg, image/png, image/webp or application/pdf"
+  contentType: String!
+  "Exact size in bytes, at most 50 MB."
+  size: Int!
+  fileName: String!
+}
+
+extend type Query {
+  "A link valid for 5 minutes to open a customer design. The only way to read one."
+  designDownloadUrl(uploadId: ID!): SignedDownload! @staff(roles: [OWNER, MANAGER, PRINT_OPERATOR])
+}
+
+extend type Mutation {
+  requestImageUpload(input: RequestImageUploadInput!): UploadTarget! @staff(roles: [OWNER, MANAGER])
+  "Checks the real file type and makes the WebP versions. INVALID_FILE_TYPE if it is not an image."
+  completeImageUpload(uploadId: ID!): ImageUpload! @staff(roles: [OWNER, MANAGER])
+  "For a buyer's custom design. Limited to 10 per hour per IP."
+  requestDesignUpload(input: RequestDesignUploadInput!): DesignUploadTarget! @public
+  "Checks the real file type. INVALID_FILE_TYPE if it is not PNG, JPEG, WebP or PDF."
+  completeDesignUpload(uploadId: ID!, uploadKey: String!): DesignUpload! @public
+}

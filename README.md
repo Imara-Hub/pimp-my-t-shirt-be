@@ -15,7 +15,8 @@ features are tracked in `PROGRESS.md`.
 ```sh
 yarn install          # also generates GraphQL resolver types
 cp .env.example .env  # your local settings; yarn dev reads .env (not committed)
-yarn db:up            # MongoDB 8 as a single-node replica set on localhost:27017
+yarn db:up            # MongoDB 8 (replica set, localhost:27017) and S3 storage (SeaweedFS, localhost:8333)
+yarn storage:init     # once: creates the two local buckets
 yarn seed:owner       # once: creates the first OWNER from SEED_OWNER_* in .env
 yarn dev              # http://localhost:4000 (GraphQL at /graphql, GraphiQL in development)
 ```
@@ -37,7 +38,9 @@ otherwise. `yarn db:down` stops the database and keeps its data in the `mongo-da
 | `yarn format` / `yarn format:check` | Prettier                                                                  |
 | `yarn test`                         | Vitest, with an in-memory MongoDB replica set (no Docker needed)          |
 | `yarn test:api`                     | Runs the Postman collection with Newman against a real server (see below) |
-| `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB container                                |
+| `yarn test:s3`                      | Checks the S3 adapter against the local SeaweedFS (needs `yarn db:up`)    |
+| `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB and storage containers                   |
+| `yarn storage:init`                 | Creates the buckets named in `.env` if they are missing                   |
 
 ## Environment variables
 
@@ -93,6 +96,40 @@ postman/      Postman collection and example environment
   pickup address. All staff can read `shopSettings`; only OWNER can `updateShopSettings` (send only the
   fields to change; `null` clears an optional one).
 
+### Uploads
+
+Files never pass through the API. The client asks for a link, sends the file straight to storage,
+then tells the API it is done:
+
+1. `requestImageUpload` (staff) or `requestDesignUpload` (public) with the type, exact size and file
+   name. The answer has a `PUT` link valid for 10 minutes, signed for exactly that size and type: a
+   bigger file or another type is refused by storage. Designs also return an `uploadKey`: only its holder
+   can complete the upload (and, from Feature 15, attach it to an order).
+2. The client `PUT`s the file to the link with the returned `Content-Type` header.
+3. `completeImageUpload` / `completeDesignUpload`. The server reads the file's first bytes to find its
+   real type (the name and the declared type are not trusted). A wrong type is `INVALID_FILE_TYPE` and
+   the file is deleted. Photos and the logo become WebP versions (`large` 1600 px / 800 px for the logo,
+   `thumb` 400 px / 200 px) in the **public** bucket, with EXIF removed. Designs stay unchanged in the
+   **private** bucket; staff open them with `designDownloadUrl`, a link valid for 5 minutes.
+
+Limits: photos and logo JPEG, PNG or WebP up to 10 MB (logo OWNER only); designs PNG, JPEG, WebP or PDF
+up to 50 MB, 10 per hour per IP. Uploads not attached to anything after 24 hours are deleted by an
+hourly job (safe with several servers). The shop logo is set with `updateShopSettings(logoUploadId)`.
+
+Storage settings (`.env`):
+
+| Variable                                      | Notes                                                                           |
+| --------------------------------------------- | ------------------------------------------------------------------------------- |
+| `STORAGE_DRIVER`                              | `s3` (default) or `local` (files on disk; tests only, refused in production)    |
+| `S3_ENDPOINT`, `S3_REGION`                    | R2: `https://<account>.r2.cloudflarestorage.com`, region `auto`                 |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`    | An R2 API token with read and write on the two buckets                          |
+| `S3_PUBLIC_BUCKET`, `S3_PRIVATE_BUCKET`       | Must be different. Only the public one may allow anonymous reads                |
+| `S3_PUBLIC_BASE_URL`                          | Where public files are read from (R2: the bucket's custom domain or r2.dev URL) |
+| `S3_FORCE_PATH_STYLE`                         | `true` for SeaweedFS locally                                                    |
+| `LOCAL_STORAGE_DIR`, `LOCAL_STORAGE_BASE_URL` | Only with `STORAGE_DRIVER=local`                                                |
+
+The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or
@@ -120,4 +157,9 @@ test scripts that check `data` and `errors`, not only the status code.
 `yarn test:api` runs the whole collection from the terminal. Each run starts a brand-new in-memory
 MongoDB, starts the API against it on a free port, runs Newman, then throws everything away. It never
 reads `.env` and refuses any non-local database, so it cannot touch real data and is safe to run any
-number of times.
+number of times. Uploads go to a temporary folder (deleted after the run), or to separate test buckets
+in the local SeaweedFS with `TEST_API_STORAGE=s3 yarn test:api`.
+
+Folder **04 Uploads** sends files from `postman/fixtures/`. In the Postman app, set
+Settings > General > Working directory to this repo's `postman` folder (or pick the file in each
+request's Body tab).

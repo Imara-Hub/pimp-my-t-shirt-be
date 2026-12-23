@@ -1,6 +1,5 @@
 import type { Request, Response } from 'express';
 import { getEnv } from '../config/env.js';
-import { logger, type Logger } from '../lib/logger.js';
 import { createLoaders, type Loaders } from './loaders.js';
 import { currentRequestId, resolveRequestId } from '../lib/request-context.js';
 import { REFRESH_COOKIE, refreshCookieOptions } from '../modules/auth/cookies.js';
@@ -25,7 +24,8 @@ export interface HttpAccess {
 
 export interface GraphQLContext {
   requestId: string;
-  log: Logger;
+  // No `log` here: Yoga uses `context.log` as its own logger and would then log every expected
+  // client error (BAD_USER_INPUT, FORBIDDEN, ...) at error level. Services use `logger`.
   staff: StaffPrincipal | null;
   /** Why `staff` is null although a token was sent; lets guards answer TOKEN_EXPIRED. */
   authError: 'TOKEN_EXPIRED' | 'INVALID_TOKEN' | null;
@@ -66,7 +66,6 @@ export async function buildContext(
   const { principal, error } = await resolvePrincipal(options.req?.get('authorization') ?? null);
   return {
     requestId,
-    log: logger.child({ requestId }),
     staff: principal,
     authError: error,
     http: options.req && options.res ? httpAccess(options.req, options.res) : noHttp,

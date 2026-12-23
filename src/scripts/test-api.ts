@@ -6,6 +6,8 @@
  * - the server gets that URI explicitly (your .env is not loaded), and the run refuses any
  *   non-local host or a database name that does not end in `_test`.
  */
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -80,6 +82,7 @@ async function seed(uri: string): Promise<void> {
   process.env.BCRYPT_COST = '4';
   process.env.LOG_LEVEL = 'warn';
   process.env.NODE_ENV = 'test';
+  process.env.STORAGE_DRIVER = 'local';
   const { connectDb, disconnectDb } = await import('../config/db.js');
   const { seedOwner } = await import('../modules/staff/seed.js');
   const { ensureLockCollection } = await import('../lib/locks.js');
@@ -87,6 +90,44 @@ async function seed(uri: string): Promise<void> {
   await ensureLockCollection();
   await seedOwner(TEST_OWNER);
   await disconnectDb();
+}
+
+/**
+ * Local files in a temp folder by default. TEST_API_STORAGE=s3 uses the local SeaweedFS instead
+ * (from `yarn db:up`), with separate test buckets, to check real presigned S3 links end to end.
+ */
+async function storageSettings(baseUrl: string, dir: string): Promise<Record<string, string>> {
+  if (process.env.TEST_API_STORAGE !== 's3') {
+    return { STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: dir, LOCAL_STORAGE_BASE_URL: baseUrl };
+  }
+  const endpoint = 'http://localhost:8333';
+  if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(endpoint))
+    throw new Error('S3 test storage must be local');
+  const s3 = {
+    STORAGE_DRIVER: 's3',
+    S3_ENDPOINT: endpoint,
+    S3_REGION: 'auto',
+    S3_ACCESS_KEY_ID: 'local-dev-access-key',
+    S3_SECRET_ACCESS_KEY: 'local-dev-secret-key-not-for-production',
+    S3_PUBLIC_BUCKET: 'pmt-test-public',
+    S3_PRIVATE_BUCKET: 'pmt-test-private',
+    S3_PUBLIC_BASE_URL: `${endpoint}/pmt-test-public`,
+    S3_FORCE_PATH_STYLE: 'true',
+  };
+  const { S3Client, CreateBucketCommand, HeadBucketCommand } = await import('@aws-sdk/client-s3');
+  const client = new S3Client({
+    endpoint,
+    region: 'auto',
+    forcePathStyle: true,
+    credentials: { accessKeyId: s3.S3_ACCESS_KEY_ID, secretAccessKey: s3.S3_SECRET_ACCESS_KEY },
+  });
+  for (const Bucket of [s3.S3_PUBLIC_BUCKET, s3.S3_PRIVATE_BUCKET]) {
+    await client
+      .send(new HeadBucketCommand({ Bucket }))
+      .catch(() => client.send(new CreateBucketCommand({ Bucket })));
+  }
+  log('using the local SeaweedFS (test buckets) for storage');
+  return s3;
 }
 
 function runNewman(baseUrl: string): Promise<boolean> {
@@ -103,6 +144,8 @@ function runNewman(baseUrl: string): Promise<boolean> {
           { key: 'ownerPassword', value: TEST_OWNER.password },
         ],
         reporters: ['cli'],
+        // File bodies in the collection (postman/fixtures/...) are relative to the postman folder.
+        workingDir: join(ROOT, 'postman'),
       },
       (err, summary) => {
         if (err) {
@@ -129,6 +172,8 @@ async function main(): Promise<number> {
 
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  const storageDir = await mkdtemp(join(tmpdir(), 'pmt-test-api-storage-'));
+  const storageEnv = await storageSettings(baseUrl, storageDir);
   log(`starting the API on ${baseUrl}`);
   const server = spawn(process.execPath, ['--import', 'tsx', join('src', 'server.ts')], {
     cwd: ROOT,
@@ -144,6 +189,7 @@ async function main(): Promise<number> {
       COOKIE_SAMESITE: 'none',
       COOKIE_SECURE: 'true',
       COOKIE_DOMAIN: '',
+      ...storageEnv,
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
@@ -161,6 +207,7 @@ async function main(): Promise<number> {
   } finally {
     if (alive) server.kill();
     await replSet.stop();
+    await rm(storageDir, { recursive: true, force: true });
   }
 }
 

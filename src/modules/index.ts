@@ -3,6 +3,7 @@ import { auditResolvers } from './audit/resolvers.js';
 import { authResolvers } from './auth/resolvers.js';
 import { settingsResolvers } from './settings/resolvers.js';
 import { staffResolvers } from './staff/resolvers.js';
+import { uploadsResolvers } from './uploads/resolvers.js';
 
 /** Resolvers of every feature module. Each module adds its own here; its schema.graphql is found automatically. */
 export const moduleResolvers: Resolvers[] = [
@@ -10,4 +11,5 @@ export const moduleResolvers: Resolvers[] = [
   staffResolvers,
   auditResolvers,
   settingsResolvers,
+  uploadsResolvers,
 ];
