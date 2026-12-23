@@ -25,6 +25,8 @@ export interface OrderLineRecord {
   unitCost: number | null;
   quantity: number;
   lineTotal: number;
+  /** Sold at a live session's price (Feature 14). */
+  live: boolean;
 }
 
 export interface DeliveryAddress {
@@ -113,6 +115,8 @@ export interface OrderRecord {
   /** sha256 of the cart token the order came from: a repeated request must come from it. */
   cartTokenHash: string;
   channel: OrderChannel;
+  /** The live session whose prices the order got (channel TIKTOK_LIVE); null otherwise. */
+  liveSessionId: Types.ObjectId | null;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod;
@@ -168,6 +172,7 @@ const lineSchema = new Schema<OrderLineRecord>(
     unitCost: { type: Number, default: null },
     quantity: { type: Number, required: true, min: 1 },
     lineTotal: { type: Number, required: true, min: 0 },
+    live: { type: Boolean, required: true, default: false },
   },
   { _id: false },
 );
@@ -207,6 +212,7 @@ const orderSchema = new Schema<OrderRecord>(
     clientRequestId: { type: String, required: true, unique: true },
     cartTokenHash: { type: String, required: true },
     channel: { type: String, enum: Object.values(OrderChannel), required: true },
+    liveSessionId: { type: Schema.Types.ObjectId, default: null },
     status: { type: String, enum: Object.values(OrderStatus), required: true },
     paymentStatus: { type: String, enum: Object.values(PaymentStatus), required: true },
     paymentMethod: { type: String, enum: Object.values(PaymentMethod), required: true },
@@ -326,6 +332,11 @@ orderSchema.index({ paymentStatus: 1, _id: -1 });
 orderSchema.index({ status: 1, _id: -1 });
 orderSchema.index({ paymentMethod: 1, _id: -1 });
 orderSchema.index({ channel: 1, _id: -1 });
+// Live session results.
+orderSchema.index(
+  { liveSessionId: 1, _id: -1 },
+  { partialFilterExpression: { liveSessionId: { $type: 'objectId' } } },
+);
 orderSchema.index({ 'customer.phone': 1, _id: -1 });
 // A customer's order history, newest first.
 orderSchema.index({ customerId: 1, createdAt: -1, _id: -1 });

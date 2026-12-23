@@ -306,6 +306,26 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
 - Email: `EMAIL_DRIVER=console` only (refused in production) until the Resend adapter is written.
 - Dev only: `devSendNotifications` (run the job now) and `devEmailInbox`.
 
+### TikTok live sessions
+
+- A session has 1 or 2 products, each with a live price (all sizes and colours), an optional quantity
+  limit and an optional maximum per buyer (phone number); a start and end time; and a pay-on-delivery
+  switch. Statuses `DRAFT -> SCHEDULED -> LIVE -> ENDED` (state machine; a unique index allows one
+  LIVE session). The job `live-schedule` (every 30 s) starts scheduled sessions and ends those past
+  their end time.
+- Buyers arrive through `/l/{code}`: the storefront calls `openLiveLink(code)` (counts a visit) and
+  `setCartLiveSession(token, code)`. `/live` uses `currentLive`. The live price applies only on the
+  server, only while the session is LIVE and before its end time; an ended link shows the products at
+  their normal price with `ended: true`, never an error.
+- Checkout counts the live units in the same transaction as the stock reservation (conditional
+  updates, so parallel buyers cannot pass a limit) and writes to the session, so a session ending at
+  the same moment refuses the checkout (`LIVE_ENDED`) instead of giving the live price. The order gets
+  `channel: TIKTOK_LIVE`, `liveSessionId` and the locked price; expired and cancelled orders give the
+  units back; a payment arriving after expiry takes them again.
+- Staff (OWNER, MANAGER): `createLiveSession`, `updateLiveSession` (also while LIVE),
+  `setLiveSessionStatus`, `liveSessions`, `liveSession` with results (visits, orders, units, revenue,
+  paid and unpaid).
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

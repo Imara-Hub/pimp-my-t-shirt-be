@@ -1050,6 +1050,36 @@ export async function getPublicProduct(rawSlug: unknown): Promise<ProductRecord 
   return visible ? product : null;
 }
 
+/**
+ * The products among `ids` that buyers can see (published, in an active category), by id (hex). The
+ * same rule as getPublicProduct. Pass `session` inside a transaction.
+ */
+export async function publicProductsByIds(
+  ids: readonly Types.ObjectId[],
+  session?: ClientSession,
+): Promise<Map<string, ProductRecord>> {
+  const options = session ? { session } : {};
+  const products = await ProductModel.find(
+    { _id: { $in: ids }, status: ProductStatus.PUBLISHED },
+    null,
+    options,
+  ).lean<ProductRecord[]>();
+  const active = new Set(
+    (
+      await CategoryModel.find(
+        { _id: { $in: products.map((p) => p.categoryId) }, active: true },
+        { _id: 1 },
+        options,
+      ).lean()
+    ).map((c) => c._id.toHexString()),
+  );
+  return new Map(
+    products
+      .filter((p) => active.has(p.categoryId.toHexString()))
+      .map((p) => [p._id.toHexString(), p]),
+  );
+}
+
 /** All variants of a product, ordered by colour (as on the product) then size. */
 export function orderVariants(product: ProductRecord, variants: VariantRecord[]): VariantRecord[] {
   const colourIndex = new Map(product.colours.map((c, i) => [c._id.toHexString(), i]));

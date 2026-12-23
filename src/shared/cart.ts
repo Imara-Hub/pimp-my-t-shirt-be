@@ -36,5 +36,7 @@ export const CartIssueCode = {
   UNAVAILABLE: 'UNAVAILABLE',
   /** The chosen delivery zone was switched off, or pickup was. */
   DELIVERY_UNAVAILABLE: 'DELIVERY_UNAVAILABLE',
+  /** Fewer left at the live price than the line asks for (details: quantityLeft; 0 = sold out). */
+  LIVE_SOLD_OUT: 'LIVE_SOLD_OUT',
 } as const;
 export type CartIssueCode = (typeof CartIssueCode)[keyof typeof CartIssueCode];

@@ -21,6 +21,8 @@ export interface CartRecord {
   tokenHash: string;
   lines: CartLineRecord[];
   delivery: CartDeliveryRecord | null;
+  /** The live session the buyer came from (`/l/{code}`): its prices apply while it is LIVE. */
+  liveSessionId: Types.ObjectId | null;
   /** Deleted by MongoDB after this (moved forward on every change). */
   expiresAt: Date;
   createdAt: Date;
@@ -50,6 +52,7 @@ const cartSchema = new Schema<CartRecord>(
     tokenHash: { type: String, required: true, unique: true },
     lines: { type: [lineSchema], default: [] },
     delivery: { type: deliverySchema, default: null },
+    liveSessionId: { type: Schema.Types.ObjectId, default: null },
     expiresAt: { type: Date, required: true },
   },
   { timestamps: true, versionKey: false },
