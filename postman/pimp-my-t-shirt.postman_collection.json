@@ -14182,6 +14182,2094 @@
           }
         }
       ]
+    },
+    {
+      "name": "08 Delivery",
+      "description": "Delivery zones, shop pickup and free delivery. The delivery price always comes from the server: `devQuoteDelivery` (development only) shows the quote that the cart (Feature 9) and checkout (Feature 10) will use. The folder changes shop delivery settings and puts the defaults back at the end; its test zones are switched off at the end.",
+      "item": [
+        {
+          "name": "Login as OWNER",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh id per run, so the staff created below never clash with earlier runs.",
+                  "pm.environment.set('runId', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('ownerToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{ownerToken}}` and a fresh `{{runId}}`."
+          }
+        },
+        {
+          "name": "updateShopSettings: delivery defaults",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('saved', () => pm.expect(body.data.updateShopSettings).to.include({\"pickupEnabled\": true, \"freeDeliveryMinAmount\": null, \"payOnDeliveryEnabled\": true, \"payOnDeliveryMaxAmount\": null}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateShopSettings($input: UpdateShopSettingsInput!) {\n  updateShopSettings(input: $input) {\n    pickupEnabled freeDeliveryMinAmount payOnDeliveryEnabled payOnDeliveryMaxAmount\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"pickupEnabled\": true,\n    \"freeDeliveryMinAmount\": null,\n    \"payOnDeliveryEnabled\": true,\n    \"payOnDeliveryMaxAmount\": null\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nStarts from the defaults: pickup on, no free delivery, pay on delivery on with no maximum. (The last request puts these back.)"
+          }
+        },
+        {
+          "name": "createDeliveryZone (Dar es Salaam)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const z = body.data.createDeliveryZone;",
+                  "pm.test('active, pay on delivery on', () => pm.expect([z.fee, z.active, z.payOnDelivery, z.payOnDeliveryAvailable]).to.eql([5000, true, true, true]));",
+                  "pm.environment.set('zoneId', z.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateDeliveryZone($input: CreateDeliveryZoneInput!) {\n  createDeliveryZone(input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Dar es Salaam {{runId}}\",\n      \"en\": \"Dar es Salaam {{runId}}\"\n    },\n    \"description\": {\n      \"sw\": \"Kinondoni, Ilala, Temeke\",\n      \"en\": \"Kinondoni, Ilala, Temeke\"\n    },\n    \"fee\": 5000,\n    \"estimatedDays\": {\n      \"min\": 1,\n      \"max\": 2\n    },\n    \"sortOrder\": 0\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nFee in whole TZS. Saves `{{zoneId}}`."
+          }
+        },
+        {
+          "name": "createDeliveryZone (Upcountry, no pay on delivery)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const z = body.data.createDeliveryZone;",
+                  "pm.test('pay on delivery off here', () => pm.expect([z.payOnDelivery, z.payOnDeliveryAvailable]).to.eql([false, false]));",
+                  "pm.environment.set('zoneId2', z.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateDeliveryZone($input: CreateDeliveryZoneInput!) {\n  createDeliveryZone(input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Mikoani {{runId}}\",\n      \"en\": \"Upcountry {{runId}}\"\n    },\n    \"fee\": 15000,\n    \"estimatedDays\": {\n      \"min\": 3,\n      \"max\": 5\n    },\n    \"payOnDelivery\": false,\n    \"sortOrder\": 1\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nSaves `{{zoneId2}}`."
+          }
+        },
+        {
+          "name": "Failure: negative fee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('the error names the field fee', () => pm.expect(body.errors[0].extensions.details.fields).to.have.property('fee'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateDeliveryZone($input: CreateDeliveryZoneInput!) {\n  createDeliveryZone(input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"X\",\n      \"en\": \"X\"\n    },\n    \"fee\": -1,\n    \"estimatedDays\": {\n      \"min\": 1,\n      \"max\": 1\n    }\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Failure: fewest days above most days",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('the error names the field estimatedDays.max', () => pm.expect(body.errors[0].extensions.details.fields).to.have.property('estimatedDays.max'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateDeliveryZone($input: CreateDeliveryZoneInput!) {\n  createDeliveryZone(input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"X\",\n      \"en\": \"X\"\n    },\n    \"fee\": 1000,\n    \"estimatedDays\": {\n      \"min\": 4,\n      \"max\": 2\n    }\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Failure: create a zone without a token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateDeliveryZone($input: CreateDeliveryZoneInput!) {\n  createDeliveryZone(input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"X\",\n      \"en\": \"X\"\n    },\n    \"fee\": 1000,\n    \"estimatedDays\": {\n      \"min\": 1,\n      \"max\": 1\n    }\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** none.\n\n"
+          }
+        },
+        {
+          "name": "Failure: unknown zone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is NOT_FOUND', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('NOT_FOUND'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateDeliveryZone($id: ID!, $input: UpdateDeliveryZoneInput!) {\n  updateDeliveryZone(id: $id, input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"id\": \"000000000000000000000000\",\n  \"input\": {\n    \"fee\": 1000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "deliveryOptions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const o = body.data.deliveryOptions;",
+                  "const mine = o.zones.filter(z => [pm.environment.get('zoneId'), pm.environment.get('zoneId2')].includes(z.id));",
+                  "pm.test('both new zones, Dar es Salaam first', () => pm.expect(mine.map(z => z.fee)).to.eql([5000, 15000]));",
+                  "pm.test('pay on delivery per zone', () => pm.expect(mine.map(z => z.payOnDeliveryAvailable)).to.eql([true, false]));",
+                  "pm.test('pickup on, no free delivery', () => {",
+                  "  pm.expect(o.pickup.enabled).to.be.true;",
+                  "  pm.expect(o.pickup.payAtPickupAvailable).to.be.true;",
+                  "  pm.expect(o.freeDeliveryMinAmount).to.eql(null);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DeliveryOptions {\n  deliveryOptions {\n    zones { id name { sw en } description { sw en } fee estimatedDays { min max } payOnDeliveryAvailable }\n    pickup { enabled address { sw en } payAtPickupAvailable }\n    freeDeliveryMinAmount\n  }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nWhat the storefront shows before checkout: active zones in order, pickup, free-delivery amount. Fees here are for display only."
+          }
+        },
+        {
+          "name": "DEV devQuoteDelivery: Dar es Salaam",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.devQuoteDelivery;",
+                  "",
+                  "pm.test('fee 5000, 1 to 2 days, pay on delivery allowed', () => {",
+                  "  pm.expect([q.fee, q.standardFee, q.freeDeliveryApplied]).to.eql([5000, 5000, false]);",
+                  "  pm.expect(q.estimatedDays).to.eql({ min: 1, max: 2 });",
+                  "  pm.expect([q.payOnDeliveryAllowed, q.payOnDeliveryBlock]).to.eql([true, null]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"zoneId\": \"{{zoneId}}\",\n  \"subtotal\": 30000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\nDevelopment only. The fee comes from the stored zone."
+          }
+        },
+        {
+          "name": "DEV devQuoteDelivery: Upcountry",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.devQuoteDelivery;",
+                  "",
+                  "pm.test('fee 15000, pay on delivery blocked by the zone', () => {",
+                  "  pm.expect(q.fee).to.eql(15000);",
+                  "  pm.expect([q.payOnDeliveryAllowed, q.payOnDeliveryBlock]).to.eql([false, 'ZONE_DISABLED']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"zoneId\": \"{{zoneId2}}\",\n  \"subtotal\": 30000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\nPay on delivery is off in this zone."
+          }
+        },
+        {
+          "name": "DEV devQuoteDelivery: pickup",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.devQuoteDelivery;",
+                  "",
+                  "pm.test('free, no zone, pay at pickup allowed', () => {",
+                  "  pm.expect([q.method, q.fee, q.zoneId, q.estimatedDays]).to.eql(['PICKUP', 0, null, null]);",
+                  "  pm.expect(q.payOnDeliveryAllowed).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"PICKUP\",\n  \"subtotal\": 30000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\nPickup is always free."
+          }
+        },
+        {
+          "name": "Failure: sending a fee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is GRAPHQL_VALIDATION_FAILED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('GRAPHQL_VALIDATION_FAILED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDeliveryWithFee {\n  devQuoteDelivery(method: PICKUP, subtotal: 1000, fee: 0) { fee }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\nThere is no fee argument: a fee sent by a client is refused, never used."
+          }
+        },
+        {
+          "name": "Failure: delivery without a zone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "",
+                  "pm.test('the error names the field zoneId', () => pm.expect(body.errors[0].extensions.details.fields).to.have.property('zoneId'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"subtotal\": 30000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\n"
+          }
+        },
+        {
+          "name": "updateDeliveryZone: new fee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('fee changed', () => pm.expect(body.data.updateDeliveryZone.fee).to.eql(6500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateDeliveryZone($id: ID!, $input: UpdateDeliveryZoneInput!) {\n  updateDeliveryZone(id: $id, input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"id\": \"{{zoneId}}\",\n  \"input\": {\n    \"fee\": 6500\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nAudited. The next quote uses it."
+          }
+        },
+        {
+          "name": "DEV devQuoteDelivery: the new fee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.devQuoteDelivery;",
+                  "pm.test('fee 6500', () => pm.expect(q.fee).to.eql(6500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"zoneId\": \"{{zoneId}}\",\n  \"subtotal\": 30000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\n"
+          }
+        },
+        {
+          "name": "auditLog: the fee change",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const e = body.data.auditLog.edges[0].node;",
+                  "pm.test('delivery_zone.update, 5000 to 6500', () => {",
+                  "  pm.expect(e.action).to.eql('delivery_zone.update');",
+                  "  pm.expect(e.entityId).to.eql(pm.environment.get('zoneId'));",
+                  "  pm.expect([e.before.fee, e.after.fee]).to.eql([5000, 6500]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query AuditLog($first: Int, $entityType: String) {\n  auditLog(first: $first, entityType: $entityType) {\n    edges { node { action entityId before after } }\n  }\n}\n",
+                "variables": "{\n  \"first\": 1,\n  \"entityType\": \"DeliveryZone\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "updateShopSettings: free delivery from 100 000",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('saved', () => pm.expect(body.data.updateShopSettings).to.include({\"freeDeliveryMinAmount\": 100000}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateShopSettings($input: UpdateShopSettingsInput!) {\n  updateShopSettings(input: $input) {\n    pickupEnabled freeDeliveryMinAmount payOnDeliveryEnabled payOnDeliveryMaxAmount\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"freeDeliveryMinAmount\": 100000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nAudited like every setting."
+          }
+        },
+        {
+          "name": "DEV devQuoteDelivery: 99 999 (just below)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.devQuoteDelivery;",
+                  "pm.test('still 6500', () => pm.expect([q.fee, q.freeDeliveryApplied]).to.eql([6500, false]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"zoneId\": \"{{zoneId}}\",\n  \"subtotal\": 99999\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\n"
+          }
+        },
+        {
+          "name": "DEV devQuoteDelivery: 100 000 (free)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.devQuoteDelivery;",
+                  "pm.test('free, normal fee shown', () => pm.expect([q.fee, q.standardFee, q.freeDeliveryApplied]).to.eql([0, 6500, true]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"zoneId\": \"{{zoneId}}\",\n  \"subtotal\": 100000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\n"
+          }
+        },
+        {
+          "name": "updateShopSettings: pay on delivery up to 50 000",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('saved', () => pm.expect(body.data.updateShopSettings).to.include({\"payOnDeliveryMaxAmount\": 50000}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateShopSettings($input: UpdateShopSettingsInput!) {\n  updateShopSettings(input: $input) {\n    pickupEnabled freeDeliveryMinAmount payOnDeliveryEnabled payOnDeliveryMaxAmount\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"payOnDeliveryMaxAmount\": 50000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\n"
+          }
+        },
+        {
+          "name": "DEV devQuoteDelivery: over the maximum",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const q = body.data.devQuoteDelivery;",
+                  "pm.test('blocked: over the maximum', () => pm.expect([q.payOnDeliveryAllowed, q.payOnDeliveryBlock]).to.eql([false, 'OVER_MAXIMUM']));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"zoneId\": \"{{zoneId}}\",\n  \"subtotal\": 45000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\n45 000 + 6 500 delivery = 51 500, above 50 000."
+          }
+        },
+        {
+          "name": "updateDeliveryZone: switch off",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('inactive', () => pm.expect(body.data.updateDeliveryZone.active).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateDeliveryZone($id: ID!, $input: UpdateDeliveryZoneInput!) {\n  updateDeliveryZone(id: $id, input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"id\": \"{{zoneId2}}\",\n  \"input\": {\n    \"active\": false\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nZones are never deleted."
+          }
+        },
+        {
+          "name": "Failure: quote for a switched-off zone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is DELIVERY_ZONE_UNAVAILABLE', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('DELIVERY_ZONE_UNAVAILABLE'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"DELIVERY\",\n  \"zoneId\": \"{{zoneId2}}\",\n  \"subtotal\": 30000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\n"
+          }
+        },
+        {
+          "name": "deliveryOptions: switched-off zone hidden",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('Upcountry is gone', () => pm.expect(body.data.deliveryOptions.zones.map(z => z.id)).to.not.include(pm.environment.get('zoneId2')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DeliveryOptions {\n  deliveryOptions {\n    zones { id name { sw en } description { sw en } fee estimatedDays { min max } payOnDeliveryAvailable }\n    pickup { enabled address { sw en } payAtPickupAvailable }\n    freeDeliveryMinAmount\n  }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\n"
+          }
+        },
+        {
+          "name": "deliveryZones: staff see switched-off zones",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const z = body.data.deliveryZones.find(z => z.id === pm.environment.get('zoneId2'));",
+                  "pm.test('listed, inactive', () => pm.expect(z.active).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DeliveryZones {\n  deliveryZones { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER, MANAGER or ORDER_STAFF.\n\n"
+          }
+        },
+        {
+          "name": "updateShopSettings: pickup off",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('saved', () => pm.expect(body.data.updateShopSettings).to.include({\"pickupEnabled\": false}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateShopSettings($input: UpdateShopSettingsInput!) {\n  updateShopSettings(input: $input) {\n    pickupEnabled freeDeliveryMinAmount payOnDeliveryEnabled payOnDeliveryMaxAmount\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"pickupEnabled\": false\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\n"
+          }
+        },
+        {
+          "name": "Failure: quote for pickup when it is off",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is PICKUP_UNAVAILABLE', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('PICKUP_UNAVAILABLE'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DevQuoteDelivery($method: DeliveryMethod!, $zoneId: ID, $subtotal: Int!) {\n  devQuoteDelivery(method: $method, zoneId: $zoneId, subtotal: $subtotal) {\n    method zoneId fee standardFee freeDeliveryApplied estimatedDays { min max } payOnDeliveryAllowed payOnDeliveryBlock\n  }\n}\n",
+                "variables": "{\n  \"method\": \"PICKUP\",\n  \"subtotal\": 30000\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public (development only).\n\n"
+          }
+        },
+        {
+          "name": "createStaff (ORDER_STAFF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const created = body.data.createStaff;",
+                  "pm.test('created as ORDER_STAFF with a temporary password to change', () => {",
+                  "  pm.expect(created.staff.role).to.eql('ORDER_STAFF');",
+                  "  pm.expect(created.staff.status).to.eql('ACTIVE');",
+                  "  pm.expect(created.staff.mustChangePassword).to.eql(true);",
+                  "  pm.expect(created.temporaryPassword).to.be.a('string').with.length(16);",
+                  "});",
+                  "pm.environment.set('f8OrdersId', created.staff.id);",
+                  "pm.environment.set('f8OrdersEmail', created.staff.email);",
+                  "pm.environment.set('f8OrdersTempPassword', created.temporaryPassword);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) {\n    temporaryPassword\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"f8-orders-{{runId}}@example.com\",\n    \"name\": \"Feature 8 Orders\",\n    \"role\": \"ORDER_STAFF\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\n"
+          }
+        },
+        {
+          "name": "Login as ORDER_STAFF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('access token returned', () => pm.expect(body.data.login.accessToken).to.match(/^ey/));",
+                  "pm.environment.set('f8OrdersToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{f8OrdersEmail}}\",\n    \"password\": \"{{f8OrdersTempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\n"
+          }
+        },
+        {
+          "name": "ORDER_STAFF changes the temporary password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.environment.set('f8OrdersToken', body.data.changePassword.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{f8OrdersToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ChangePassword($input: ChangePasswordInput!) {\n  changePassword(input: $input) {\n    accessToken\n    staff { id mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"currentPassword\": \"{{f8OrdersTempPassword}}\",\n    \"newPassword\": \"Feature-8-Orders-{{runId}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff role.\n\n"
+          }
+        },
+        {
+          "name": "deliveryZones as ORDER_STAFF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('a list', () => pm.expect(body.data.deliveryZones).to.be.an('array'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{f8OrdersToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query DeliveryZones {\n  deliveryZones { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** ORDER_STAFF.\n\nOrder staff can see zones and fees."
+          }
+        },
+        {
+          "name": "Failure: ORDER_STAFF changes a fee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{f8OrdersToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateDeliveryZone($id: ID!, $input: UpdateDeliveryZoneInput!) {\n  updateDeliveryZone(id: $id, input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"id\": \"{{zoneId}}\",\n  \"input\": {\n    \"fee\": 1\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** ORDER_STAFF (not allowed).\n\nOnly OWNER and MANAGER set fees."
+          }
+        },
+        {
+          "name": "Cleanup: updateShopSettings back to the defaults",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('saved', () => pm.expect(body.data.updateShopSettings).to.include({\"pickupEnabled\": true, \"freeDeliveryMinAmount\": null, \"payOnDeliveryEnabled\": true, \"payOnDeliveryMaxAmount\": null}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateShopSettings($input: UpdateShopSettingsInput!) {\n  updateShopSettings(input: $input) {\n    pickupEnabled freeDeliveryMinAmount payOnDeliveryEnabled payOnDeliveryMaxAmount\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"pickupEnabled\": true,\n    \"freeDeliveryMinAmount\": null,\n    \"payOnDeliveryEnabled\": true,\n    \"payOnDeliveryMaxAmount\": null\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nPickup on, no free delivery, pay on delivery on with no maximum."
+          }
+        },
+        {
+          "name": "Cleanup: switch off the Dar es Salaam test zone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('inactive', () => pm.expect(body.data.updateDeliveryZone.active).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateDeliveryZone($id: ID!, $input: UpdateDeliveryZoneInput!) {\n  updateDeliveryZone(id: $id, input: $input) { id name { sw en } description { sw en } fee estimatedDays { min max } active payOnDelivery payOnDeliveryAvailable sortOrder }\n}\n",
+                "variables": "{\n  \"id\": \"{{zoneId}}\",\n  \"input\": {\n    \"active\": false\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        },
+        {
+          "name": "Cleanup: disableStaff (ORDER_STAFF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('disabled', () => pm.expect(body.data.disableStaff.status).to.eql('DISABLED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation DisableStaff($id: ID!) {\n  disableStaff(id: $id) { id status }\n}\n",
+                "variables": "{\n  \"id\": \"{{f8OrdersId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\n"
+          }
+        }
+      ]
     }
   ],
   "auth": {

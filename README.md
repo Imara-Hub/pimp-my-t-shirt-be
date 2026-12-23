@@ -193,6 +193,21 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
   `devStartPhoneConfirmation`, `devSmsInbox`, `devResendPhoneCode`, `devCheckPhoneCode` and
   `devRecordCustomer` stand in for checkout until Feature 10, so Postman can try them.
 
+### Delivery
+
+- **Zones** (`src/modules/delivery/`): name and an optional description of the areas covered (both
+  `{ sw, en }`), fee in whole TZS, estimated days (min to max), active switch, pay-on-delivery switch and
+  sort order. Never deleted: switched off. OWNER and MANAGER manage them (audited); ORDER_STAFF can read.
+- **Shop pickup** is always free, at the settings' pickup address; `pickupEnabled` switches it off.
+- **Free delivery**: when the setting `freeDeliveryMinAmount` is set, delivery is free once the items'
+  subtotal reaches it (one amount for the whole shop).
+- **The price always comes from the server**: `quoteDelivery({ method, zoneId, subtotal })` returns the
+  fee, the normal fee, the estimate and whether pay on delivery may be offered (shop switch, zone switch,
+  and subtotal + fee within `payOnDeliveryMaxAmount`). The cart and checkout use only this function, and
+  no GraphQL input has a fee field (a test checks the whole schema).
+- **Storefront**: public `deliveryOptions` lists active zones, pickup and the free-delivery amount, for
+  display. `devQuoteDelivery` (development only) shows the server's quote in Postman.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

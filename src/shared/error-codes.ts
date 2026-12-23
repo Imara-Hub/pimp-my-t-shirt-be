@@ -71,6 +71,12 @@ export const ErrorCode = {
   CODE_ATTEMPTS_EXCEEDED: 'CODE_ATTEMPTS_EXCEEDED',
   /** The SMS could not be sent; try again. */
   SMS_SEND_FAILED: 'SMS_SEND_FAILED',
+
+  // Feature 8: delivery
+  /** The delivery zone does not exist or is switched off. */
+  DELIVERY_ZONE_UNAVAILABLE: 'DELIVERY_ZONE_UNAVAILABLE',
+  /** Shop pickup is switched off. */
+  PICKUP_UNAVAILABLE: 'PICKUP_UNAVAILABLE',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

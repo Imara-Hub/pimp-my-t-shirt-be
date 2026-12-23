@@ -47,6 +47,8 @@ const UpdateSettingsInput = z
     payOnDeliveryEnabled: z.boolean().optional(),
     payOnDeliveryMaxAmount: zMoneyTzs.nullable().optional(),
     lowStockThreshold: z.number().int().min(0).max(1000).optional(),
+    pickupEnabled: z.boolean().optional(),
+    freeDeliveryMinAmount: zMoneyTzs.pipe(z.number().min(1)).nullable().optional(),
   })
   .strict();
 

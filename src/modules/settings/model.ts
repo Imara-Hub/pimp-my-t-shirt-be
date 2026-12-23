@@ -34,6 +34,10 @@ export interface ShopSettingsRecord {
   payOnDeliveryMaxAmount: number | null;
   /** A variant with this many or fewer available is "low stock" (staff) and "few left" (storefront). */
   lowStockThreshold: number;
+  /** Buyers may collect from the pickup address (always free). */
+  pickupEnabled: boolean;
+  /** Delivery is free when the items' subtotal reaches this (TZS); null means never free. */
+  freeDeliveryMinAmount: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -53,6 +57,8 @@ export const DEFAULT_SETTINGS: Omit<ShopSettingsRecord, '_id' | 'createdAt' | 'u
   payOnDeliveryEnabled: true,
   payOnDeliveryMaxAmount: null,
   lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
+  pickupEnabled: true,
+  freeDeliveryMinAmount: null,
 };
 
 const contacts = new Schema<ShopContacts>(
@@ -80,6 +86,8 @@ const settingsSchema = new Schema<ShopSettingsRecord>(
     payOnDeliveryEnabled: { type: Boolean, required: true },
     payOnDeliveryMaxAmount: { type: Number, default: null, min: 0 },
     lowStockThreshold: { type: Number, required: true, min: 0, max: 1000 },
+    pickupEnabled: { type: Boolean, required: true },
+    freeDeliveryMinAmount: { type: Number, default: null, min: 1 },
   },
   { timestamps: true, versionKey: false },
 );
