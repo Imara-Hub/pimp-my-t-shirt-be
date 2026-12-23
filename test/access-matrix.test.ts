@@ -115,6 +115,76 @@ const OPERATIONS: Operation[] = [
     roles: [],
     source: `mutation { completeDesignUpload(uploadId: "${UNKNOWN_ID}", uploadKey: "x") { id } }`,
   },
+  // Feature 5: catalogue. Mutations use unknown ids or invalid input, so nothing changes.
+  { field: 'Query.categories', roles: [], source: '{ categories { id } }' },
+  { field: 'Query.products', roles: [], source: '{ products { edges { cursor } } }' },
+  { field: 'Query.product', roles: [], source: '{ product(slug: "no-such-product") { id } }' },
+  { field: 'Query.catalogueCategories', roles: ALL, source: '{ catalogueCategories { id } }' },
+  {
+    field: 'Query.catalogueProducts',
+    roles: ALL,
+    source: '{ catalogueProducts { edges { cursor } } }',
+  },
+  {
+    field: 'Query.catalogueProduct',
+    roles: ALL,
+    source: `{ catalogueProduct(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Mutation.createCategory',
+    roles: ['OWNER', 'MANAGER'],
+    source: 'mutation { createCategory(input: { name: { sw: "", en: "" } }) { id } }',
+  },
+  {
+    field: 'Mutation.updateCategory',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateCategory(id: "${UNKNOWN_ID}", input: { sortOrder: 1 }) { id } }`,
+  },
+  {
+    field: 'Mutation.createProduct',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { createProduct(input: { name: { sw: "a", en: "a" }, categoryId: "${UNKNOWN_ID}", price: 0 }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateProduct',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateProduct(id: "${UNKNOWN_ID}", input: { price: 1000 }) { id } }`,
+  },
+  {
+    field: 'Mutation.setProductStatus',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { setProductStatus(id: "${UNKNOWN_ID}", status: PUBLISHED) { id } }`,
+  },
+  {
+    field: 'Mutation.addProductColour',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { addProductColour(productId: "${UNKNOWN_ID}", input: { name: { sw: "Nyeusi", en: "Black" }, family: BLACK, hex: "#000000" }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateProductColour',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateProductColour(productId: "${UNKNOWN_ID}", colourId: "${UNKNOWN_ID}", input: { hex: "#000000" }) { id } }`,
+  },
+  {
+    field: 'Mutation.setColourPhotos',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { setColourPhotos(productId: "${UNKNOWN_ID}", colourId: "${UNKNOWN_ID}", uploadIds: []) { id } }`,
+  },
+  {
+    field: 'Mutation.addVariants',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { addVariants(productId: "${UNKNOWN_ID}", variants: [{ colourId: "${UNKNOWN_ID}", size: M }]) { id } }`,
+  },
+  {
+    field: 'Mutation.updateVariant',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateVariant(id: "${UNKNOWN_ID}", input: { price: 1000 }) { id } }`,
+  },
+  {
+    field: 'Mutation.setVariantActive',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { setVariantActive(id: "${UNKNOWN_ID}", active: false) { id } }`,
+  },
   {
     field: 'Query.auditLog',
     roles: ['OWNER', 'MANAGER'],

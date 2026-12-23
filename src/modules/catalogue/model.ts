@@ -1,0 +1,230 @@
+import mongoose, { Schema, type Types } from 'mongoose';
+import {
+  COLOUR_FAMILIES,
+  ProductStatus,
+  SIZES,
+  type ColourFamily,
+  type Size,
+} from '../../shared/catalogue.js';
+import { localizedTextSchema, type LocalizedText } from '../../shared/localized.js';
+
+// --- categories -------------------------------------------------------------------------------
+
+export interface CategoryRecord {
+  _id: Types.ObjectId;
+  name: LocalizedText;
+  slug: string;
+  /** Lower comes first. */
+  sortOrder: number;
+  /** Products in an inactive category are hidden from the storefront. */
+  active: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const categorySchema = new Schema<CategoryRecord>(
+  {
+    name: { type: localizedTextSchema, required: true },
+    slug: { type: String, required: true },
+    sortOrder: { type: Number, required: true, default: 0 },
+    active: { type: Boolean, required: true, default: true },
+  },
+  { timestamps: true, versionKey: false },
+);
+categorySchema.index({ slug: 1 }, { unique: true });
+categorySchema.index({ active: 1, sortOrder: 1, _id: 1 });
+
+export const CategoryModel = mongoose.model<CategoryRecord>(
+  'Category',
+  categorySchema,
+  'categories',
+);
+export const CATEGORY_ENTITY = 'Category';
+
+// --- products ---------------------------------------------------------------------------------
+
+/** A PRODUCT_PHOTO upload in use, with the public keys of its WebP versions. */
+export interface ProductPhotoRecord {
+  uploadId: Types.ObjectId;
+  key: string;
+  thumbnailKey: string;
+  width: number;
+  height: number;
+}
+
+export interface ProductColourRecord {
+  _id: Types.ObjectId;
+  name: LocalizedText;
+  family: ColourFamily;
+  /** "#1a1a1a" */
+  hex: string;
+  /** In display order; the first is the main photo. */
+  photos: ProductPhotoRecord[];
+}
+
+export interface ProductRecord {
+  _id: Types.ObjectId;
+  name: LocalizedText;
+  description: LocalizedText | null;
+  /** Current slug. Every slug the product ever had is in product_slugs. */
+  slug: string;
+  categoryId: Types.ObjectId;
+  status: ProductStatus;
+  /** Default prices in TZS for every variant; a variant may override them. */
+  price: number;
+  /** "Was" price; shown only when higher than the selling price. */
+  compareAtPrice: number | null;
+  /** Staff only (OWNER, MANAGER). */
+  cost: number | null;
+  colours: ProductColourRecord[];
+
+  // Summary of the active variants, kept up to date by the service, for storefront filters and sorts.
+  minPrice: number | null;
+  maxPrice: number | null;
+  sizes: Size[];
+  colourIds: Types.ObjectId[];
+  colourFamilies: ColourFamily[];
+  /** Lower-case names for sorting by name. */
+  sortName: LocalizedText;
+
+  /** Last time the product was published (the storefront's "newest" order). */
+  publishedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const photoSchema = new Schema<ProductPhotoRecord>(
+  {
+    uploadId: { type: Schema.Types.ObjectId, ref: 'Upload', required: true },
+    key: { type: String, required: true },
+    thumbnailKey: { type: String, required: true },
+    width: { type: Number, required: true },
+    height: { type: Number, required: true },
+  },
+  { _id: false },
+);
+
+const colourSchema = new Schema<ProductColourRecord>({
+  name: { type: localizedTextSchema, required: true },
+  family: { type: String, enum: COLOUR_FAMILIES, required: true },
+  hex: { type: String, required: true },
+  photos: { type: [photoSchema], default: [] },
+});
+
+const productSchema = new Schema<ProductRecord>(
+  {
+    name: { type: localizedTextSchema, required: true },
+    description: { type: localizedTextSchema, default: null },
+    slug: { type: String, required: true },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
+    status: {
+      type: String,
+      enum: Object.values(ProductStatus),
+      required: true,
+      default: ProductStatus.DRAFT,
+    },
+    price: { type: Number, required: true, min: 1 },
+    compareAtPrice: { type: Number, default: null, min: 1 },
+    cost: { type: Number, default: null, min: 0 },
+    colours: { type: [colourSchema], default: [] },
+    minPrice: { type: Number, default: null },
+    maxPrice: { type: Number, default: null },
+    sizes: { type: [String], enum: SIZES, default: [] },
+    colourIds: { type: [Schema.Types.ObjectId], default: [] },
+    colourFamilies: { type: [String], enum: COLOUR_FAMILIES, default: [] },
+    sortName: { type: localizedTextSchema, required: true },
+    publishedAt: { type: Date, default: null },
+  },
+  { timestamps: true, versionKey: false },
+);
+productSchema.index({ slug: 1 }, { unique: true });
+// One index per storefront sort (rule 17); status first because only PUBLISHED is listed.
+productSchema.index({ status: 1, publishedAt: -1, _id: -1 });
+productSchema.index({ status: 1, minPrice: 1, _id: 1 });
+productSchema.index({ status: 1, 'sortName.sw': 1, _id: 1 });
+productSchema.index({ status: 1, 'sortName.en': 1, _id: 1 });
+productSchema.index({ categoryId: 1, status: 1 });
+productSchema.index(
+  { 'name.sw': 'text', 'name.en': 'text', 'description.sw': 'text', 'description.en': 'text' },
+  {
+    name: 'product_search',
+    // Swahili has no stemmer in MongoDB, so no language rules for either: plain word matching.
+    default_language: 'none',
+    weights: { 'name.sw': 5, 'name.en': 5, 'description.sw': 1, 'description.en': 1 },
+  },
+);
+
+export const ProductModel = mongoose.model<ProductRecord>('Product', productSchema, 'products');
+export const PRODUCT_ENTITY = 'Product';
+
+/**
+ * Every slug a product has had, so old links keep working and a slug is never given to another
+ * product. _id is the slug itself, so the unique index makes taking one atomic.
+ */
+export interface ProductSlugRecord {
+  _id: string;
+  productId: Types.ObjectId;
+  createdAt: Date;
+}
+
+const productSlugSchema = new Schema<ProductSlugRecord>(
+  {
+    _id: { type: String, required: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, versionKey: false },
+);
+productSlugSchema.index({ productId: 1 });
+
+export const ProductSlugModel = mongoose.model<ProductSlugRecord>(
+  'ProductSlug',
+  productSlugSchema,
+  'product_slugs',
+);
+
+// --- variants ---------------------------------------------------------------------------------
+
+/**
+ * One size in one colour. Its own collection (not inside the product) so Feature 6 can change its
+ * stock with one atomic update. Never deleted: orders keep pointing at it.
+ */
+export interface VariantRecord {
+  _id: Types.ObjectId;
+  productId: Types.ObjectId;
+  colourId: Types.ObjectId;
+  size: Size;
+  /** Upper case, unique across all variants ever created. */
+  sku: string;
+  /** Overrides of the product's prices; null means "use the product's". */
+  price: number | null;
+  compareAtPrice: number | null;
+  cost: number | null;
+  active: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const variantSchema = new Schema<VariantRecord>(
+  {
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    colourId: { type: Schema.Types.ObjectId, required: true },
+    size: { type: String, enum: SIZES, required: true },
+    sku: { type: String, required: true },
+    price: { type: Number, default: null, min: 1 },
+    compareAtPrice: { type: Number, default: null, min: 1 },
+    cost: { type: Number, default: null, min: 0 },
+    active: { type: Boolean, required: true, default: true },
+  },
+  { timestamps: true, versionKey: false },
+);
+variantSchema.index({ sku: 1 }, { unique: true });
+variantSchema.index({ productId: 1, colourId: 1, size: 1 }, { unique: true });
+
+export const VariantModel = mongoose.model<VariantRecord>('Variant', variantSchema, 'variants');
+export const VARIANT_ENTITY = 'Variant';
+
+/** A variant with its product, which holds the default prices. What the variant resolvers get. */
+export interface VariantView {
+  variant: VariantRecord;
+  product: ProductRecord;
+}

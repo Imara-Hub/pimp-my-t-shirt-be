@@ -41,6 +41,18 @@ export const ErrorCode = {
   UPLOAD_PROCESSING: 'UPLOAD_PROCESSING',
   /** The upload cannot be used here: not ready, wrong kind, or already used elsewhere. */
   UPLOAD_NOT_USABLE: 'UPLOAD_NOT_USABLE',
+
+  // Feature 5: catalogue
+  /** The slug belongs to another product or category (old slugs stay reserved for their product). */
+  SLUG_TAKEN: 'SLUG_TAKEN',
+  /** Another variant already has this SKU. */
+  SKU_TAKEN: 'SKU_TAKEN',
+  /** The product already has a variant in this size and colour. */
+  VARIANT_EXISTS: 'VARIANT_EXISTS',
+  /** A product cannot be published (or stay published) without this; see details.missing. */
+  PRODUCT_INCOMPLETE: 'PRODUCT_INCOMPLETE',
+  /** The status change is not allowed (rule 9). */
+  INVALID_STATUS_TRANSITION: 'INVALID_STATUS_TRANSITION',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

@@ -1,6 +1,7 @@
 import type { Resolvers } from '../graphql/generated/resolvers-types.js';
 import { auditResolvers } from './audit/resolvers.js';
 import { authResolvers } from './auth/resolvers.js';
+import { catalogueResolvers } from './catalogue/resolvers.js';
 import { settingsResolvers } from './settings/resolvers.js';
 import { staffResolvers } from './staff/resolvers.js';
 import { uploadsResolvers } from './uploads/resolvers.js';
@@ -12,4 +13,5 @@ export const moduleResolvers: Resolvers[] = [
   auditResolvers,
   settingsResolvers,
   uploadsResolvers,
+  catalogueResolvers,
 ];

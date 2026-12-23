@@ -1,0 +1,319 @@
+"Shirt sizes in display order. XXXL is shown as 3XL."
+enum ShirtSize {
+  S
+  M
+  L
+  XL
+  XXL
+  XXXL
+}
+
+"Shared colour groups for the storefront colour filter."
+enum ColourFamily {
+  BLACK
+  WHITE
+  GREY
+  NAVY
+  BLUE
+  RED
+  MAROON
+  GREEN
+  YELLOW
+  ORANGE
+  PINK
+  PURPLE
+  BROWN
+  BEIGE
+  MULTI
+}
+
+"DRAFT -> PUBLISHED or ARCHIVED; PUBLISHED -> DRAFT or ARCHIVED; ARCHIVED -> DRAFT."
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ProductSort {
+  "Most recently published first (default)."
+  NEWEST
+  PRICE_LOW_HIGH
+  PRICE_HIGH_LOW
+  "A to Z, in the `language` of the request."
+  NAME
+}
+
+enum Language {
+  SW
+  EN
+}
+
+type Category {
+  id: ID!
+  slug: String!
+  name: LocalizedText!
+  sortOrder: Int!
+  "Always true on the storefront; staff also see inactive ones."
+  active: Boolean!
+}
+
+type ProductPhoto {
+  "WebP, up to 1600 px."
+  url: String!
+  "WebP, up to 400 px."
+  thumbnailUrl: String!
+  width: Int!
+  height: Int!
+}
+
+type ProductColour {
+  id: ID!
+  name: LocalizedText!
+  family: ColourFamily!
+  "e.g. #1a1a1a"
+  hex: String!
+  "In display order; the first is the main photo."
+  photos: [ProductPhoto!]!
+}
+
+"A size in a colour, as the storefront sees it. Prices in whole TZS, worked out by the server."
+type ProductVariant {
+  id: ID!
+  sku: String!
+  size: ShirtSize!
+  colourId: ID!
+  price: Int!
+  "Shown as the old price. Null unless higher than price."
+  compareAtPrice: Int
+}
+
+type PriceRange {
+  min: Int!
+  max: Int!
+}
+
+"A published product. Never includes cost."
+type Product {
+  id: ID!
+  "The current slug. If you opened the product with an old slug, redirect to this one."
+  slug: String!
+  name: LocalizedText!
+  description: LocalizedText
+  category: Category!
+  "The lowest price of its variants (\"from\" price)."
+  price: Int!
+  priceRange: PriceRange!
+  "Shown as the old price next to `price`. Null unless higher than price."
+  compareAtPrice: Int
+  "Only colours with a variant on sale."
+  colours: [ProductColour!]!
+  sizes: [ShirtSize!]!
+  "Only variants on sale."
+  variants: [ProductVariant!]!
+}
+
+type ProductEdge {
+  cursor: String!
+  node: Product!
+}
+
+type ProductConnection {
+  edges: [ProductEdge!]!
+  pageInfo: PageInfo!
+}
+
+input ProductFilter {
+  "Words in the name or description, in either language."
+  search: String
+  categoryId: ID
+  "Products with at least one of these sizes."
+  sizes: [ShirtSize!]
+  "Products with at least one of these colour groups."
+  colours: [ColourFamily!]
+  "Products with a price from minPrice to maxPrice (TZS)."
+  minPrice: Int
+  maxPrice: Int
+}
+
+"A variant as staff see it."
+type CatalogueVariant {
+  id: ID!
+  sku: String!
+  size: ShirtSize!
+  colourId: ID!
+  active: Boolean!
+  "The price buyers pay: the override, or the product's price."
+  price: Int!
+  "The \"was\" price shown, if higher than price."
+  compareAtPrice: Int
+  cost: Int @staff(roles: [OWNER, MANAGER])
+  "This variant's own prices; null means it uses the product's."
+  priceOverride: Int
+  compareAtPriceOverride: Int
+  costOverride: Int @staff(roles: [OWNER, MANAGER])
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+"A product as staff see it, in any status."
+type CatalogueProduct {
+  id: ID!
+  slug: String!
+  "Earlier slugs, newest first. They still open the product and are never given to another one."
+  previousSlugs: [String!]!
+  name: LocalizedText!
+  description: LocalizedText
+  category: Category!
+  status: ProductStatus!
+  "Default prices for the variants, in whole TZS."
+  price: Int!
+  compareAtPrice: Int
+  cost: Int @staff(roles: [OWNER, MANAGER])
+  "Lowest and highest price of the active variants; null without any."
+  priceRange: PriceRange
+  sizes: [ShirtSize!]!
+  "Every colour, including those with nothing on sale."
+  colours: [ProductColour!]!
+  "Every variant, including inactive ones."
+  variants: [CatalogueVariant!]!
+  publishedAt: DateTime
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type CatalogueProductEdge {
+  cursor: String!
+  node: CatalogueProduct!
+}
+
+type CatalogueProductConnection {
+  edges: [CatalogueProductEdge!]!
+  pageInfo: PageInfo!
+}
+
+input CreateCategoryInput {
+  name: LocalizedTextInput!
+  "Made from the English name when left out."
+  slug: String
+  sortOrder: Int
+}
+
+input UpdateCategoryInput {
+  name: LocalizedTextInput
+  slug: String
+  sortOrder: Int
+  "Inactive categories and their products are hidden from the storefront."
+  active: Boolean
+}
+
+input CreateProductInput {
+  name: LocalizedTextInput!
+  description: LocalizedTextInput
+  categoryId: ID!
+  "Made from the English name when left out (-2, -3 added if taken)."
+  slug: String
+  "Whole TZS, at least 1."
+  price: Int!
+  "Must be more than price."
+  compareAtPrice: Int
+  cost: Int
+}
+
+"Leave a field out to keep it. Null clears description, compareAtPrice or cost."
+input UpdateProductInput {
+  name: LocalizedTextInput
+  description: LocalizedTextInput
+  categoryId: ID
+  "The old slug keeps opening the product."
+  slug: String
+  price: Int
+  compareAtPrice: Int
+  cost: Int
+}
+
+input ProductColourInput {
+  name: LocalizedTextInput!
+  family: ColourFamily!
+  hex: String!
+}
+
+input UpdateProductColourInput {
+  name: LocalizedTextInput
+  family: ColourFamily
+  hex: String
+}
+
+input NewVariantInput {
+  colourId: ID!
+  size: ShirtSize!
+  "Suggested from the product, colour and size when left out."
+  sku: String
+  "Leave out to use the product's prices."
+  price: Int
+  compareAtPrice: Int
+  cost: Int
+}
+
+"Leave a field out to keep it. Null on a price field goes back to the product's price."
+input UpdateVariantInput {
+  sku: String
+  price: Int
+  compareAtPrice: Int
+  cost: Int
+}
+
+extend type Query {
+  "Active categories, in order."
+  categories: [Category!]! @public
+  "Published products only."
+  products(
+    first: Int = 20
+    after: String
+    filter: ProductFilter
+    sort: ProductSort = NEWEST
+    language: Language = SW
+  ): ProductConnection! @public
+  "A published product by its current or an old slug. Null if there is none."
+  product(slug: String!): Product @public
+
+  "Every category, including inactive ones."
+  catalogueCategories: [Category!]! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  "Every product in any status, newest first."
+  catalogueProducts(
+    first: Int = 20
+    after: String
+    status: ProductStatus
+    categoryId: ID
+    search: String
+  ): CatalogueProductConnection! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  catalogueProduct(id: ID!): CatalogueProduct! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+}
+
+extend type Mutation {
+  createCategory(input: CreateCategoryInput!): Category! @staff(roles: [MANAGER])
+  updateCategory(id: ID!, input: UpdateCategoryInput!): Category! @staff(roles: [MANAGER])
+
+  "Starts as DRAFT."
+  createProduct(input: CreateProductInput!): CatalogueProduct! @staff(roles: [MANAGER])
+  updateProduct(id: ID!, input: UpdateProductInput!): CatalogueProduct! @staff(roles: [MANAGER])
+  "PUBLISHED needs an active category, an active variant and a photo (PRODUCT_INCOMPLETE)."
+  setProductStatus(id: ID!, status: ProductStatus!): CatalogueProduct! @staff(roles: [MANAGER])
+
+  addProductColour(productId: ID!, input: ProductColourInput!): CatalogueProduct!
+    @staff(roles: [MANAGER])
+  updateProductColour(
+    productId: ID!
+    colourId: ID!
+    input: UpdateProductColourInput!
+  ): CatalogueProduct! @staff(roles: [MANAGER])
+  "Replaces the colour's photos, in order: READY PRODUCT_PHOTO uploads, at most 10."
+  setColourPhotos(productId: ID!, colourId: ID!, uploadIds: [ID!]!): CatalogueProduct!
+    @staff(roles: [MANAGER])
+
+  "Adds up to 50 variants at once."
+  addVariants(productId: ID!, variants: [NewVariantInput!]!): CatalogueProduct!
+    @staff(roles: [MANAGER])
+  updateVariant(id: ID!, input: UpdateVariantInput!): CatalogueVariant! @staff(roles: [MANAGER])
+  "Off sale (false) or back on (true). Variants are never deleted."
+  setVariantActive(id: ID!, active: Boolean!): CatalogueVariant! @staff(roles: [MANAGER])
+}

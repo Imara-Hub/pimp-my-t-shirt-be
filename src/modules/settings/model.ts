@@ -1,9 +1,10 @@
 import mongoose, { Schema, type Types } from 'mongoose';
+import {
+  localizedTextSchema as localizedText,
+  type LocalizedText,
+} from '../../shared/localized.js';
 
-export interface LocalizedText {
-  sw: string;
-  en: string;
-}
+export type { LocalizedText };
 
 export interface ShopContacts {
   phone: string | null;
@@ -49,11 +50,6 @@ export const DEFAULT_SETTINGS: Omit<ShopSettingsRecord, '_id' | 'createdAt' | 'u
   payOnDeliveryEnabled: true,
   payOnDeliveryMaxAmount: null,
 };
-
-const localizedText = new Schema<LocalizedText>(
-  { sw: { type: String, required: true }, en: { type: String, required: true } },
-  { _id: false },
-);
 
 const contacts = new Schema<ShopContacts>(
   {

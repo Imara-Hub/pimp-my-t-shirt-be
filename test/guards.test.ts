@@ -65,12 +65,12 @@ describe('schema guard check (default deny)', () => {
 describe('@staff guard at runtime', () => {
   const schema = schemaWith(
     `
-    type Product { name: String!, cost: Int @staff(roles: [MANAGER]) }
+    type GuardedItem { name: String!, cost: Int @staff(roles: [MANAGER]) }
     extend type Query {
       managerOnly: String @staff(roles: [MANAGER])
       ordersDesk: String @staff(roles: [ORDER_STAFF, MANAGER])
       profile: String @staff(roles: [MANAGER], allowPendingPasswordChange: true)
-      product: Product @public
+      guardedItem: GuardedItem @public
     }
     `,
     {
@@ -78,7 +78,7 @@ describe('@staff guard at runtime', () => {
         managerOnly: () => 'secret',
         ordersDesk: () => 'orders',
         profile: () => 'me',
-        product: () => ({ name: 'Tee', cost: 5000 }),
+        guardedItem: () => ({ name: 'Tee', cost: 5000 }),
       },
     },
   );
@@ -112,12 +112,12 @@ describe('@staff guard at runtime', () => {
   });
 
   it('hides a staff-only field inside a public type from the public', async () => {
-    const anon = await run(schema, '{ product { name cost } }', null);
+    const anon = await run(schema, '{ guardedItem { name cost } }', null);
     expect(codeOf(anon)).toBe('UNAUTHENTICATED');
-    expect(anon.data).toEqual({ product: { name: 'Tee', cost: null } });
+    expect(anon.data).toEqual({ guardedItem: { name: 'Tee', cost: null } });
 
-    const staff = await run(schema, '{ product { name cost } }', manager);
-    expect(staff.data).toEqual({ product: { name: 'Tee', cost: 5000 } });
+    const staff = await run(schema, '{ guardedItem { name cost } }', manager);
+    expect(staff.data).toEqual({ guardedItem: { name: 'Tee', cost: 5000 } });
   });
 
   it('TOKEN_EXPIRED when the access token has expired', async () => {
@@ -155,7 +155,7 @@ describe('@staff guard at runtime', () => {
   });
 
   it('public fields work without login', async () => {
-    const r = await run(schema, '{ product { name } }', null);
+    const r = await run(schema, '{ guardedItem { name } }', null);
     expect(r.errors).toBeUndefined();
   });
 });

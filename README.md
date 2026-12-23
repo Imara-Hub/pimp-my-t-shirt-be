@@ -130,6 +130,31 @@ Storage settings (`.env`):
 
 The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
 
+### Catalogue
+
+- **Categories** (one level): name `{ sw, en }`, slug, sort order, active switch. Products in an inactive
+  category are hidden from the storefront.
+- **Products**: name and description `{ sw, en }`, category, slug, default **price**, **compare-at price**
+  and **cost** (whole TZS). Status `DRAFT -> PUBLISHED / ARCHIVED`, `PUBLISHED -> DRAFT / ARCHIVED`,
+  `ARCHIVED -> DRAFT`; anything else is `INVALID_STATUS_TRANSITION`. Nothing is deleted.
+- **Colours** per product: name `{ sw, en }`, hex code, a colour group (`BLACK`, `RED`, ...) for the
+  storefront filter, and up to 10 photos (Feature 4 `PRODUCT_PHOTO` uploads).
+- **Variants**: one size (`S, M, L, XL, XXL, XXXL`; XXXL is shown as 3XL) in one colour, with a unique SKU
+  (suggested as `CLASSICTEE-BLACK-M` when left out). A variant may override the product's price,
+  compare-at price or cost; otherwise it uses the product's. Variants are switched off, never deleted.
+- **Publishing** needs an active category, an active variant and a photo of a colour on sale
+  (`PRODUCT_INCOMPLETE`, with `details.missing`). A published product cannot lose its last active variant
+  or photo.
+- **Slugs** are made from the English name (`-2`, `-3` if taken) and can be changed. Every slug a product
+  ever had keeps opening it (`product(slug)` returns the current `slug`, so the storefront can redirect)
+  and is never given to another product.
+- **Storefront**: `categories`, `products(filter, sort, first, after)` and `product(slug)` show only
+  published products in active categories. Filters: search (name and description, both languages),
+  category, sizes, colour groups, price range. Sorts: newest, price up, price down, name (in `language`).
+  The public types have no cost field at all.
+- **Staff**: all roles read the catalogue (`catalogueProducts`, `catalogueProduct`); only OWNER and
+  MANAGER see cost and change anything. Every change is in the audit log.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or
