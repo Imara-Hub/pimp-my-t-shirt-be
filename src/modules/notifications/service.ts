@@ -2,7 +2,7 @@ import type { ClientSession, Types } from 'mongoose';
 import type { LocalizedText } from '../../shared/localized.js';
 import { z } from 'zod';
 import { logger } from '../../lib/logger.js';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { maskPhone } from '../../lib/phone.js';
 import { parseInput } from '../../lib/validate.js';
 import { getEmail } from '../../providers/email/index.js';
@@ -290,14 +290,13 @@ const ListArgs = zPageArgs
 /** Outbox, newest first (OWNER, MANAGER): to see what went out and what failed. */
 export async function listOutbox(rawArgs: unknown): Promise<Connection<OutboxRecord>> {
   const args = parseInput(ListArgs, rawArgs);
-  const rows = await OutboxModel.find({
-    ...(args.status ? { status: args.status } : {}),
-    ...afterCursorFilter(args.after),
-  })
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<OutboxRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(
+    OutboxModel,
+    {
+      ...(args.status ? { status: args.status } : {}),
+    },
+    args,
+  );
 }
 
 /** A FAILED message is tried again (OWNER, MANAGER), e.g. after fixing the SMS account. */

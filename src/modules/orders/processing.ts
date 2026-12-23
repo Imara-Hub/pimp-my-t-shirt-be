@@ -1,8 +1,9 @@
 import { Types, type ClientSession } from 'mongoose';
+import { dateRange } from '../../lib/dates.js';
 import { z } from 'zod';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { normalizeCode } from '../../lib/codes.js';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { toConnection, type Connection, newestFirst } from '../../lib/pagination.js';
 import { normalizeTzMobile } from '../../lib/phone.js';
 import { assertTransition } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
@@ -64,12 +65,7 @@ export async function listOrders(rawArgs: unknown): Promise<Connection<OrderReco
   if (args.paymentMethod) filter.paymentMethod = args.paymentMethod;
   if (args.deliveryMethod) filter['delivery.method'] = args.deliveryMethod;
   if (args.channel) filter.channel = args.channel;
-  if (args.from || args.to) {
-    filter.createdAt = {
-      ...(args.from ? { $gte: args.from } : {}),
-      ...(args.to ? { $lt: args.to } : {}),
-    };
-  }
+  if (args.from || args.to) filter.createdAt = dateRange(args.from, args.to);
   if (args.search) {
     const raw = args.search;
     const phone = normalizeTzMobile(raw);
@@ -86,12 +82,7 @@ export async function listOrders(rawArgs: unknown): Promise<Connection<OrderReco
       return toConnection([], args.first);
     }
   }
-  Object.assign(filter, afterCursorFilter(args.after));
-  const rows = await OrderModel.find(filter)
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<OrderRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(OrderModel, filter, args);
 }
 
 async function orderIn(id: Types.ObjectId, session: ClientSession): Promise<OrderRecord> {

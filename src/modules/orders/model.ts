@@ -218,6 +218,27 @@ const deliverySchema = new Schema<OrderDeliveryRecord>(
   { _id: false },
 );
 
+/** The buyer's details on an order (also used by custom orders). */
+export const orderCustomerSchema = new Schema<OrderCustomerRecord>(
+  {
+    name: { type: String, required: true },
+    phone: { type: String, required: true },
+    email: { type: String, default: null },
+  },
+  { _id: false },
+);
+
+/** One status change in a history (orders and custom orders). */
+export const statusChangeSchema = new Schema<OrderStatusChange>(
+  {
+    from: { type: String, default: null },
+    to: { type: String, required: true },
+    at: { type: Date, required: true },
+    by: { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const orderSchema = new Schema<OrderRecord>(
   {
     number: { type: String, required: true, unique: true },
@@ -235,14 +256,7 @@ const orderSchema = new Schema<OrderRecord>(
     language: { type: String, enum: ['sw', 'en'], required: true },
     customerId: { type: Schema.Types.ObjectId, required: true },
     customer: {
-      type: new Schema<OrderCustomerRecord>(
-        {
-          name: { type: String, required: true },
-          phone: { type: String, required: true },
-          email: { type: String, default: null },
-        },
-        { _id: false },
-      ),
+      type: orderCustomerSchema,
       required: true,
     },
     lines: { type: [lineSchema], required: true },
@@ -327,20 +341,7 @@ const orderSchema = new Schema<OrderRecord>(
       ],
       default: [],
     },
-    statusHistory: {
-      type: [
-        new Schema<OrderStatusChange>(
-          {
-            from: { type: String, default: null },
-            to: { type: String, required: true },
-            at: { type: Date, required: true },
-            by: { type: String, required: true },
-          },
-          { _id: false },
-        ),
-      ],
-      default: [],
-    },
+    statusHistory: { type: [statusChangeSchema], default: [] },
   },
   { timestamps: true, versionKey: false },
 );

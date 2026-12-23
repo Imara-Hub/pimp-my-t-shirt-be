@@ -493,7 +493,7 @@ describe('pay on delivery', () => {
     await expect(orders.confirmOrderPhone(order.publicCode, code, meta)).rejects.toMatchObject({
       code: 'ORDER_EXPIRED',
     });
-    await expect(orders.resendOrderCode(order.publicCode, meta)).rejects.toMatchObject({
+    await expect(orders.resendOrderCode(order.publicCode, PHONE, meta)).rejects.toMatchObject({
       code: 'ORDER_EXPIRED',
     });
   });
@@ -504,11 +504,23 @@ describe('pay on delivery', () => {
       {},
       { $set: { lastSentAt: new Date(Date.now() - 61_000) } },
     );
-    await orders.resendOrderCode(order.publicCode, meta);
+    await orders.resendOrderCode(order.publicCode, PHONE, meta);
     expect(sms.inbox(PHONE)).toHaveLength(2);
     expect((await orders.confirmOrderPhone(order.publicCode, lastCode(), meta)).status).toBe(
       'CONFIRMED',
     );
+  });
+
+  it('a new code needs the order phone too: the answer shows the order (review fix)', async () => {
+    const { order } = await podOrder();
+    await PhoneConfirmationModel.updateOne(
+      {},
+      { $set: { lastSentAt: new Date(Date.now() - 61_000) } },
+    );
+    await expect(
+      orders.resendOrderCode(order.publicCode, '0799999999', meta),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(sms.inbox(PHONE)).toHaveLength(1);
   });
 
   it('if the SMS fails, the order still stands and the buyer asks for a new code', async () => {

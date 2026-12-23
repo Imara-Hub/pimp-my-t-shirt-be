@@ -551,10 +551,17 @@ export async function confirmOrderPhone(
   });
 }
 
-/** Pay on delivery: a new SMS code (Feature 7 limits: 60 s apart, 3 at most, 5 an hour per phone). */
-export async function resendOrderCode(publicCode: unknown, meta: OrderMeta): Promise<OrderRecord> {
+/**
+ * Pay on delivery: a new SMS code (Feature 7 limits: 60 s apart, 3 at most, 5 an hour per phone).
+ * Needs the order's phone too, like tracking: the answer shows the order.
+ */
+export async function resendOrderCode(
+  publicCode: unknown,
+  phone: unknown,
+  meta: OrderMeta,
+): Promise<OrderRecord> {
   await orderLimits.codeRequestsByIp.hit(ipKey(meta.ip));
-  const order = await byPublicCode(publicCode);
+  const order = await buyerOrder(publicCode, phone);
   const confirmationId = requireAwaitingCode(order);
   if (order.status !== OrderStatus.PENDING) {
     throw new AppError(ErrorCode.CODE_ALREADY_USED, 'This order is already confirmed');

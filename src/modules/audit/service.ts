@@ -1,6 +1,7 @@
 import { Types, type ClientSession } from 'mongoose';
+import { dateRange } from '../../lib/dates.js';
 import { z } from 'zod';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { parseInput } from '../../lib/validate.js';
 import type { StaffRole } from '../../shared/roles.js';
 import { zObjectId, zPageArgs } from '../../shared/schemas.js';
@@ -134,21 +135,12 @@ const ListAuditArgs = zPageArgs.extend({
 /** Newest first, cursor pagination, optional filters. */
 export async function listAudit(rawArgs: unknown): Promise<Connection<AuditEntryRecord>> {
   const args = parseInput(ListAuditArgs, rawArgs);
-  const filter: Record<string, unknown> = afterCursorFilter(args.after);
+  const filter: Record<string, unknown> = {};
   if (args.entityType) filter.entityType = args.entityType;
   if (args.entityId) filter.entityId = args.entityId;
   if (args.actorId) filter.actorId = new Types.ObjectId(args.actorId);
   if (args.action) filter.action = args.action;
-  if (args.from || args.to) {
-    filter.createdAt = {
-      ...(args.from ? { $gte: args.from } : {}),
-      ...(args.to ? { $lt: args.to } : {}),
-    };
-  }
+  if (args.from || args.to) filter.createdAt = dateRange(args.from, args.to);
 
-  const rows = await AuditEntryModel.find(filter)
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<AuditEntryRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(AuditEntryModel, filter, args);
 }

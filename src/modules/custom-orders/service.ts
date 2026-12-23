@@ -5,7 +5,7 @@ import { AppError, notFound } from '../../graphql/errors.js';
 import type { StaffActor } from '../../graphql/require-staff.js';
 import { formatSequence, normalizeCode, randomCode } from '../../lib/codes.js';
 import { nextSequence } from '../../lib/counters.js';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { isSameMobile, normalizeTzMobile, zTzMobile } from '../../lib/phone.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { assertTransition } from '../../lib/state-machine.js';
@@ -924,15 +924,14 @@ function searchFilter(search: string): Record<string, unknown> {
 
 export async function listCustomOrders(rawArgs: unknown): Promise<Connection<CustomOrderRecord>> {
   const args = parseInput(ListArgs, rawArgs);
-  const rows = await CustomOrderModel.find({
-    ...(args.status ? { status: args.status } : {}),
-    ...(args.search ? searchFilter(args.search) : {}),
-    ...afterCursorFilter(args.after),
-  })
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<CustomOrderRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(
+    CustomOrderModel,
+    {
+      ...(args.status ? { status: args.status } : {}),
+      ...(args.search ? searchFilter(args.search) : {}),
+    },
+    args,
+  );
 }
 
 export async function getCustomOrder(rawId: unknown): Promise<CustomOrderRecord> {

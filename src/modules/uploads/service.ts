@@ -121,6 +121,24 @@ async function createUpload(
   return { upload: created!.toObject<UploadRecord>(), target };
 }
 
+/** A staff upload's link (no upload key: staff uploads are tied to the staff member). */
+async function staffUploadTarget(
+  actor: StaffActor,
+  purpose: UploadPurpose,
+  input: { fileName: string; contentType: string; size: number },
+  rule: { maxBytes: number },
+): Promise<UploadTarget> {
+  const { upload, target } = await createUpload({
+    purpose,
+    fileName: input.fileName,
+    declaredType: input.contentType,
+    declaredSize: input.size,
+    createdBy: new Types.ObjectId(actor.staffId),
+    uploadKeyHash: null,
+  });
+  return { ...target, uploadId: upload._id.toHexString(), maxBytes: rule.maxBytes };
+}
+
 /** Staff: an upload link for a product photo (OWNER, MANAGER) or the shop logo (OWNER). */
 export async function requestImageUpload(
   actor: StaffActor,
@@ -132,15 +150,7 @@ export async function requestImageUpload(
   checkDeclared(rule, input.contentType, input.size);
   await uploadLimits.imageRequestsByStaff.hit(actor.staffId);
 
-  const { upload, target } = await createUpload({
-    purpose: input.purpose,
-    fileName: input.fileName,
-    declaredType: input.contentType,
-    declaredSize: input.size,
-    createdBy: new Types.ObjectId(actor.staffId),
-    uploadKeyHash: null,
-  });
-  return { ...target, uploadId: upload._id.toHexString(), maxBytes: rule.maxBytes };
+  return staffUploadTarget(actor, input.purpose, input, rule);
 }
 
 /**
@@ -233,6 +243,22 @@ async function settledResult(id: Types.ObjectId): Promise<UploadRecord> {
   );
 }
 
+/** The file's real type when it is one of `types`; otherwise the upload is rejected (throws). */
+async function allowedType(
+  upload: UploadRecord,
+  types: readonly string[],
+  bytes: Buffer | null,
+): Promise<string> {
+  const type = bytes ? await detectType(bytes) : null;
+  if (!type || !types.includes(type)) {
+    return reject(
+      upload,
+      new Rejection(ErrorCode.INVALID_FILE_TYPE, `Allowed: ${types.join(', ')}`),
+    );
+  }
+  return type;
+}
+
 async function detectType(buffer: Buffer): Promise<string | null> {
   return (await fileTypeFromBuffer(buffer))?.mime ?? null;
 }
@@ -269,26 +295,14 @@ async function processUpload(id: Types.ObjectId): Promise<UploadRecord> {
 
     if (rule.kind === 'design') {
       const start = await storage.read('private', upload.storageKey, SNIFF_BYTES);
-      const type = start ? await detectType(start) : null;
-      if (!type || !rule.types.includes(type)) {
-        return await reject(
-          upload,
-          new Rejection(ErrorCode.INVALID_FILE_TYPE, `Allowed: ${rule.types.join(', ')}`),
-        );
-      }
+      const type = await allowedType(upload, rule.types, start);
       return await markReady(upload, { contentType: type, size: head.size, variants: [] });
     }
 
     const body = await storage.read('private', upload.storageKey);
     if (!body)
       throw new AppError(ErrorCode.UPLOAD_NOT_RECEIVED, 'The file has not been uploaded yet');
-    const type = await detectType(body);
-    if (!type || !rule.types.includes(type)) {
-      return await reject(
-        upload,
-        new Rejection(ErrorCode.INVALID_FILE_TYPE, `Allowed: ${rule.types.join(', ')}`),
-      );
-    }
+    const type = await allowedType(upload, rule.types, body);
     let processed: Awaited<ReturnType<typeof toWebpVariants>>;
     try {
       processed = await toWebpVariants(body, rule.variants);
@@ -450,15 +464,7 @@ export async function requestPreviewUpload(
   const rule = UPLOAD_RULES.CUSTOM_PREVIEW;
   checkDeclared(rule, input.contentType, input.size);
   await uploadLimits.imageRequestsByStaff.hit(actor.staffId);
-  const { upload, target } = await createUpload({
-    purpose: UploadPurpose.CUSTOM_PREVIEW,
-    fileName: input.fileName,
-    declaredType: input.contentType,
-    declaredSize: input.size,
-    createdBy: new Types.ObjectId(actor.staffId),
-    uploadKeyHash: null,
-  });
-  return { ...target, uploadId: upload._id.toHexString(), maxBytes: rule.maxBytes };
+  return staffUploadTarget(actor, UploadPurpose.CUSTOM_PREVIEW, input, rule);
 }
 
 /** Staff: checks the preview's real type (PNG, JPEG, WebP or PDF). */

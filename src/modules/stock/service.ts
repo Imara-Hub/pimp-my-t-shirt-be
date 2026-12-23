@@ -3,12 +3,11 @@ import { z } from 'zod';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { logger } from '../../lib/logger.js';
 import {
-  afterCursorFilter,
   keysetAfterFilter,
-  toConnection,
   toKeysetConnection,
   type Connection,
   type KeysetSort,
+  newestFirst,
 } from '../../lib/pagination.js';
 import { statusesLeadingTo, transitionError } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
@@ -622,14 +621,10 @@ const MovementArgs = zPageArgs
 /** Movement history, newest first; for one variant, one product, or everything. */
 export async function listMovements(rawArgs: unknown): Promise<Connection<StockMovementRecord>> {
   const args = parseInput(MovementArgs, rawArgs);
-  const filter: Record<string, unknown> = afterCursorFilter(args.after);
+  const filter: Record<string, unknown> = {};
   if (args.variantId) filter.variantId = new Types.ObjectId(args.variantId);
   if (args.productId) filter.productId = new Types.ObjectId(args.productId);
-  const rows = await StockMovementModel.find(filter)
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<StockMovementRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(StockMovementModel, filter, args);
 }
 
 const LOW_STOCK_SORT: KeysetSort = { field: 'available', direction: 1 };

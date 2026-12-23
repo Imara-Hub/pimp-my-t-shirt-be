@@ -3,14 +3,13 @@ import { z } from 'zod';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { duplicateKeyOn } from '../../lib/mongo-errors.js';
 import {
-  afterCursorFilter,
   keysetAfterFilter,
   keysetSortSpec,
-  toConnection,
   toKeysetConnection,
   type Connection,
   type KeysetSort,
   type SortValue,
+  newestFirst,
 } from '../../lib/pagination.js';
 import {
   firstFreeSlug,
@@ -921,15 +920,11 @@ const CatalogueListArgs = zPageArgs.extend({
 /** Staff: every product, newest first, with optional filters. */
 export async function listCatalogueProducts(rawArgs: unknown): Promise<Connection<ProductRecord>> {
   const args = parseInput(CatalogueListArgs, rawArgs);
-  const filter: Record<string, unknown> = afterCursorFilter(args.after);
+  const filter: Record<string, unknown> = {};
   if (args.status) filter.status = args.status;
   if (args.categoryId) filter.categoryId = new Types.ObjectId(args.categoryId);
   if (args.search) filter.$text = { $search: args.search };
-  const rows = await ProductModel.find(filter)
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<ProductRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(ProductModel, filter, args);
 }
 
 export async function getCatalogueProduct(rawId: unknown): Promise<ProductRecord> {

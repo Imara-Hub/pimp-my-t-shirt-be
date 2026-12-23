@@ -20376,8 +20376,8 @@
             "body": {
               "mode": "graphql",
               "graphql": {
-                "query": "mutation ResendOrderCode($publicCode: String!) {\n  resendOrderCode(publicCode: $publicCode) { publicCode status }\n}\n",
-                "variables": "{\n  \"publicCode\": \"{{publicCodeB}}\"\n}"
+                "query": "mutation ResendOrderCode($publicCode: String!, $phone: String!) {\n  resendOrderCode(publicCode: $publicCode, phone: $phone) { publicCode status }\n}\n",
+                "variables": "{\n  \"publicCode\": \"{{publicCodeB}}\",\n  \"phone\": \"{{buyerPhone}}\"\n}"
               }
             },
             "url": {
@@ -20386,6 +20386,57 @@
               "path": ["graphql"]
             },
             "description": "**Role:** public (no login; needs the cart token).\n\n"
+          }
+        },
+        {
+          "name": "Failure: resendOrderCode with another phone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is NOT_FOUND', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('NOT_FOUND'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ResendOrderCode($publicCode: String!, $phone: String!) {\n  resendOrderCode(publicCode: $publicCode, phone: $phone) { publicCode status }\n}\n",
+                "variables": "{\n  \"publicCode\": \"{{publicCodeB}}\",\n  \"phone\": \"0700000000\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nThe answer shows the order, so the order's phone must match (same NOT_FOUND as a wrong code)."
           }
         },
         {
@@ -20588,8 +20639,8 @@
             "body": {
               "mode": "graphql",
               "graphql": {
-                "query": "mutation ResendOrderCode($publicCode: String!) {\n  resendOrderCode(publicCode: $publicCode) { publicCode status }\n}\n",
-                "variables": "{\n  \"publicCode\": \"{{publicCodeB}}\"\n}"
+                "query": "mutation ResendOrderCode($publicCode: String!, $phone: String!) {\n  resendOrderCode(publicCode: $publicCode, phone: $phone) { publicCode status }\n}\n",
+                "variables": "{\n  \"publicCode\": \"{{publicCodeB}}\",\n  \"phone\": \"{{buyerPhone}}\"\n}"
               }
             },
             "url": {
