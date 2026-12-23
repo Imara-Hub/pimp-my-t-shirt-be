@@ -59,6 +59,10 @@ describe('env validation', () => {
     ).toBe('local');
   });
 
+  it('an empty SETUP_TOKEN means not set (as copied from .env.example)', () => {
+    expect(parseEnv({ ...valid, SETUP_TOKEN: '' }).SETUP_TOKEN).toBeUndefined();
+  });
+
   it('coerces PORT from a string', () => {
     expect(parseEnv({ ...valid, PORT: '8080' }).PORT).toBe(8080);
   });
@@ -81,6 +85,7 @@ describe('env validation', () => {
     ['OTP_SECRET shorter than 32 characters', { ...valid, OTP_SECRET: 'short' }],
     ['console SMS in production', { ...valid, NODE_ENV: 'production' }],
     ['console email in production', { ...valid, NODE_ENV: 'production' }],
+    ['a short SETUP_TOKEN', { ...valid, SETUP_TOKEN: 'short' }],
     [
       'the mock payment gateway in production',
       { ...valid, NODE_ENV: 'production', SMS_DRIVER: 'console' },

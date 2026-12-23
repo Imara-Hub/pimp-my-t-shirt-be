@@ -25,6 +25,14 @@ interface Operation {
 
 const OPERATIONS: Operation[] = [
   { field: 'Query.health', roles: [], source: '{ health { status } }' },
+  { field: 'Query.ownerSignUpOpen', roles: [], source: '{ ownerSignUpOpen }' },
+  {
+    field: 'Mutation.signUpOwner',
+    roles: [],
+    // A weak password: refused by validation, so no OWNER is created by this check.
+    source:
+      'mutation { signUpOwner(input: { name: "x", email: "x@example.com", password: "x" }) { accessToken } }',
+  },
   { field: 'Query.me', roles: ALL, source: '{ me { id } }' },
   {
     field: 'Query.staffMembers',

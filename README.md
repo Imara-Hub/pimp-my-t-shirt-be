@@ -17,7 +17,7 @@ yarn install          # also generates GraphQL resolver types
 cp .env.example .env  # your local settings; yarn dev reads .env (not committed)
 yarn db:up            # MongoDB 8 (replica set, localhost:27017) and S3 storage (SeaweedFS, localhost:8333)
 yarn storage:init     # once: creates the two local buckets
-yarn seed:owner       # once: creates the first OWNER from SEED_OWNER_* in .env
+yarn seed:owner       # optional: creates the first OWNER from SEED_OWNER_* (or sign up once instead)
 yarn dev              # http://localhost:4000 (GraphQL at /graphql, GraphiQL in development)
 ```
 
@@ -71,9 +71,13 @@ postman/      Postman collection and example environment
 
 ### Admin login
 
-- Only staff log in (customers never do). There is no sign-up: the first OWNER comes from
-  `yarn seed:owner`, and OWNER creates everyone else with `createStaff`. A new account gets a temporary
-  password, shown once, that must be changed at first login.
+- Only staff log in (customers never do). The shop owner signs up **once** with `signUpOwner`
+  (name, email, password), logged in at once like `login`; `ownerSignUpOpen` tells the dashboard
+  whether to show that page. Once an OWNER exists the sign-up answers `OWNER_EXISTS` for good (also if
+  two people try at the same moment; `yarn seed:owner` still works for scripted setups). When
+  `SETUP_TOKEN` is set the sign-up needs it as `setupToken`; in production it is closed without one.
+  OWNER creates everyone else with `createStaff`. A new account gets a temporary password, shown
+  once, that must be changed at first login.
 - `login` returns a 15-minute access token (send it as `Authorization: Bearer ...`) and sets the
   refresh token in the httpOnly cookie `pmt_rt` (Path=/graphql). `refreshSession` swaps it for a new
   one. Each refresh token works once; sending a used one again ends that login

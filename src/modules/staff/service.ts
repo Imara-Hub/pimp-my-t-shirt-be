@@ -61,9 +61,12 @@ export async function insertStaffAudited(
   fields: Pick<StaffRecord, 'email' | 'name' | 'role' | 'mustChangePassword'> & {
     passwordHash: string;
   },
+  /** Runs first in the same transaction (the owner sign-up checks there is no OWNER yet). */
+  before?: (session: ClientSession) => Promise<void>,
 ): Promise<StaffRecord> {
   try {
     return await withTransaction(async (session) => {
+      if (before) await before(session);
       const [created] = await StaffModel.create(
         [
           {

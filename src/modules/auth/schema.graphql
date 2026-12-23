@@ -14,18 +14,34 @@ input LoginInput {
   password: String!
 }
 
+input SignUpOwnerInput {
+  name: String!
+  email: String!
+  "At least 10 characters."
+  password: String!
+  "The server's SETUP_TOKEN, when it has one (always in production)."
+  setupToken: String
+}
+
 input ChangePasswordInput {
   currentPassword: String!
   newPassword: String!
 }
 
 extend type Query {
+  "True until the shop owner has signed up: the dashboard shows the sign-up page only then."
+  ownerSignUpOpen: Boolean! @public
   "The logged-in staff member."
   me: Staff!
     @staff(roles: [OWNER, MANAGER, ORDER_STAFF, PRINT_OPERATOR], allowPendingPasswordChange: true)
 }
 
 type Mutation {
+  """
+  One-time sign-up of the shop owner, logged in at once (like login). Refused with OWNER_EXISTS once
+  an owner exists; other staff are created by the owner (createStaff). Rate-limited per IP.
+  """
+  signUpOwner(input: SignUpOwnerInput!): AuthPayload! @public
   "Admin dashboard login. Rate-limited per email and per IP."
   login(input: LoginInput!): AuthPayload! @public
   """

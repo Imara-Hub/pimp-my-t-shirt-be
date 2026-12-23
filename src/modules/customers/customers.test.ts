@@ -92,6 +92,29 @@ describe('done when: expired, reused and guessed codes all fail', () => {
     }
   });
 
+  it('fix: a check arriving while the right code is still being confirmed answers CODE_ALREADY_USED', async () => {
+    const { id, code } = await start();
+    // Every attempt taken, still PENDING: the moment before the winner saves CONFIRMED.
+    await PhoneConfirmationModel.updateOne({ _id: id }, { $set: { attempts: MAX_CODE_ATTEMPTS } });
+    setTimeout(() => {
+      void PhoneConfirmationModel.updateOne(
+        { _id: id },
+        { $set: { status: 'CONFIRMED', confirmedAt: new Date() } },
+      ).exec();
+    }, 40);
+    await expect(confirmation.checkPhoneCode(id, code)).rejects.toMatchObject({
+      code: 'CODE_ALREADY_USED',
+    });
+  });
+
+  it('fix: when nothing settles, every attempt used up still answers CODE_ATTEMPTS_EXCEEDED', async () => {
+    const { id, code } = await start();
+    await PhoneConfirmationModel.updateOne({ _id: id }, { $set: { attempts: MAX_CODE_ATTEMPTS } });
+    await expect(confirmation.checkPhoneCode(id, code)).rejects.toMatchObject({
+      code: 'CODE_ATTEMPTS_EXCEEDED',
+    });
+  });
+
   it('guessed codes fail, and the last allowed wrong guess locks it', async () => {
     const { id, code } = await start();
     const wrong = otherCode(code);

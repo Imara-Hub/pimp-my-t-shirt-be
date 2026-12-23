@@ -221,6 +221,26 @@ function closedError(current: PhoneConfirmationRecord, now: Date): AppError {
   return new AppError(ErrorCode.CODE_INVALID, 'Wrong code');
 }
 
+const SETTLE_TRIES = 10;
+const SETTLE_WAIT_MS = 25;
+
+/**
+ * The confirmation once in-flight checks have finished. Every attempt is used up but it is still
+ * PENDING: the other checks are still deciding (one may be confirming the right code). Waits briefly
+ * so a double-clicked right code answers CODE_ALREADY_USED, not CODE_ATTEMPTS_EXCEEDED. Nothing is
+ * compared here, so this never gives an extra guess.
+ */
+async function settled(id: Types.ObjectId): Promise<PhoneConfirmationRecord> {
+  for (let attempt = 0; ; attempt++) {
+    const current = await PhoneConfirmationModel.findById(id).lean<PhoneConfirmationRecord>();
+    if (!current) throw notFound('Phone confirmation');
+    const deciding =
+      current.status === PhoneConfirmationStatus.PENDING && current.attempts >= MAX_CODE_ATTEMPTS;
+    if (!deciding || attempt >= SETTLE_TRIES) return current;
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_WAIT_MS));
+  }
+}
+
 /**
  * Checks a code. Run it on its own, not inside a transaction (see the note at the top). Every
  * attempt is counted with one atomic increment before the code is compared, so parallel guesses
@@ -245,11 +265,7 @@ export async function checkPhoneCode(
     { $inc: { attempts: 1 } },
     { returnDocument: 'after' },
   ).lean<PhoneConfirmationRecord>();
-  if (!counted) {
-    const current = await PhoneConfirmationModel.findById(id).lean<PhoneConfirmationRecord>();
-    if (!current) throw notFound('Phone confirmation');
-    throw closedError(current, now);
-  }
+  if (!counted) throw closedError(await settled(id), now);
 
   const hash = hashCode(id, code);
   if (sameHash(hash, counted.codeHash)) {
