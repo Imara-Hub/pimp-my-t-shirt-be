@@ -16,7 +16,7 @@ features are tracked in `PROGRESS.md`.
 yarn install          # also generates GraphQL resolver types
 cp .env.example .env  # your local settings; yarn dev reads .env (not committed)
 yarn db:up            # MongoDB 8 (replica set, localhost:27017) and S3 storage (SeaweedFS, localhost:8333)
-yarn storage:init     # once: creates the two local buckets
+yarn storage:init     # creates the two local buckets and lets CORS_ORIGINS upload to them (rerun after changing CORS_ORIGINS)
 yarn seed:owner       # optional: creates the first OWNER from SEED_OWNER_* (or sign up once instead)
 yarn dev              # http://localhost:4000 (GraphQL at /graphql, GraphiQL in development)
 ```
@@ -28,20 +28,20 @@ otherwise. `yarn db:down` stops the database and keeps its data in the `mongo-da
 
 ## Scripts
 
-| Script                              | What it does                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------- |
-| `yarn dev`                          | Runs the server with reload, using `.env`                                 |
-| `yarn build` / `yarn start`         | Compiles to `dist/` / runs the compiled server                            |
-| `yarn codegen`                      | Regenerates `src/graphql/generated/` from the `.graphql` files            |
-| `yarn typecheck`                    | Codegen + TypeScript check                                                |
-| `yarn lint` / `yarn lint:fix`       | ESLint (type-aware)                                                       |
-| `yarn format` / `yarn format:check` | Prettier                                                                  |
-| `yarn test`                         | Vitest, with an in-memory MongoDB replica set (no Docker needed)          |
-| `yarn test:api`                     | Runs the Postman collection with Newman against a real server (see below) |
-| `yarn test:s3`                      | Checks the S3 adapter against the local SeaweedFS (needs `yarn db:up`)    |
-| `yarn test:load`                    | Load test of the TikTok live checkout (see Security and deployment)       |
-| `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB and storage containers                   |
-| `yarn storage:init`                 | Creates the buckets named in `.env` if they are missing                   |
+| Script                              | What it does                                                                                       |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `yarn dev`                          | Runs the server with reload, using `.env`                                                          |
+| `yarn build` / `yarn start`         | Compiles to `dist/` / runs the compiled server                                                     |
+| `yarn codegen`                      | Regenerates `src/graphql/generated/` from the `.graphql` files                                     |
+| `yarn typecheck`                    | Codegen + TypeScript check                                                                         |
+| `yarn lint` / `yarn lint:fix`       | ESLint (type-aware)                                                                                |
+| `yarn format` / `yarn format:check` | Prettier                                                                                           |
+| `yarn test`                         | Vitest, with an in-memory MongoDB replica set (no Docker needed)                                   |
+| `yarn test:api`                     | Runs the Postman collection with Newman against a real server (see below)                          |
+| `yarn test:s3`                      | Checks the S3 adapter against the local SeaweedFS (needs `yarn db:up`)                             |
+| `yarn test:load`                    | Load test of the TikTok live checkout (see Security and deployment)                                |
+| `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB and storage containers                                            |
+| `yarn storage:init`                 | Creates the buckets named in `.env` if they are missing and sets their CORS rules (`CORS_ORIGINS`) |
 
 ## Environment variables
 

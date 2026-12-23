@@ -2,7 +2,12 @@
  * Creates the two buckets on the local SeaweedFS (`yarn storage:init`, after `yarn db:up`).
  * For Cloudflare R2, create the buckets in the dashboard instead (see README).
  */
-import { CreateBucketCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  CreateBucketCommand,
+  HeadBucketCommand,
+  PutBucketCorsCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getEnv } from '../config/env.js';
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
@@ -27,6 +32,23 @@ async function main(): Promise<void> {
       await client.send(new CreateBucketCommand({ Bucket: bucket }));
       say(`bucket ${bucket}: created`);
     }
+    // The browser PUTs uploads straight to the bucket and reads files from it (as with R2).
+    await client.send(
+      new PutBucketCorsCommand({
+        Bucket: bucket,
+        CORSConfiguration: {
+          CORSRules: [
+            {
+              AllowedOrigins: [...env.CORS_ORIGINS],
+              AllowedMethods: ['GET', 'PUT'],
+              AllowedHeaders: ['content-type'],
+              MaxAgeSeconds: 3600,
+            },
+          ],
+        },
+      }),
+    );
+    say(`bucket ${bucket}: CORS for ${env.CORS_ORIGINS.join(', ')}`);
   }
 }
 
