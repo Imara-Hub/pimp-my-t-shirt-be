@@ -1,0 +1,40 @@
+"""
+Every Query and Mutation field must carry exactly one of these directives (default deny, rule 10).
+The server refuses to start if a root field has neither. @staff may also be put on any other field,
+such as a cost price, to hide it from the public.
+"""
+directive @public on FIELD_DEFINITION
+
+"Staff with one of these roles. OWNER is always allowed."
+directive @staff(roles: [StaffRole!]!) on FIELD_DEFINITION
+
+scalar DateTime
+
+enum StaffRole {
+  OWNER
+  MANAGER
+  ORDER_STAFF
+  PRINT_OPERATOR
+}
+
+enum HealthStatus {
+  OK
+  ERROR
+}
+
+enum DbStatus {
+  UP
+  DOWN
+}
+
+type Health {
+  status: HealthStatus!
+  db: DbStatus!
+  uptimeSeconds: Int!
+  time: DateTime!
+}
+
+type Query {
+  "Server and database health. Same check as GET /health."
+  health: Health! @public
+}

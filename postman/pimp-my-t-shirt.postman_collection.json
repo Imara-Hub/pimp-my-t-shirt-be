@@ -1,0 +1,216 @@
+{
+  "info": {
+    "_postman_id": "6d3f2a3e-6b1f-4f63-9a0e-4c1b9d1f0a01",
+    "name": "Pimp My T-shirt Shop API",
+    "description": "Backend API for Pimp My T-shirt Shop. One folder per feature, in build order. Every request checks `errors` and `data`, not only the status code.\n\nSet `baseUrl` in your environment (copy `local.postman_environment.example.json`).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 Setup",
+      "description": "Feature 1: server, database and error format. Run the requests in order.",
+      "item": [
+        {
+          "name": "Health check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('server and database are up', () => {",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.db).to.eql('up');",
+                  "});",
+                  "pm.test('uptime and time are present', () => {",
+                  "  pm.expect(body.uptimeSeconds).to.be.a('number');",
+                  "  pm.expect(new Date(body.time).toString()).to.not.eql('Invalid Date');",
+                  "});",
+                  "pm.test('response has an X-Request-Id header', () => pm.response.to.have.header('X-Request-Id'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "**Role:** public.\n\nGET /health pings MongoDB. Expect 200 `{ status: \"ok\", db: \"up\" }`. Returns 503 `{ status: \"error\", db: \"down\" }` when the database is unreachable."
+          }
+        },
+        {
+          "name": "health (query)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors).to.be.undefined);",
+                  "pm.test('health is OK and database is UP', () => {",
+                  "  pm.expect(body.data.health.status).to.eql('OK');",
+                  "  pm.expect(body.data.health.db).to.eql('UP');",
+                  "  pm.expect(body.data.health.uptimeSeconds).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Health {\n  health {\n    status\n    db\n    uptimeSeconds\n    time\n  }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nThe same check as GET /health, over GraphQL. Expect `data.health.status = OK`, `db = UP` and no `errors`."
+          }
+        },
+        {
+          "name": "Failure: unknown field",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null).to.be.true);",
+                  "pm.test('error code is GRAPHQL_VALIDATION_FAILED', () => {",
+                  "  pm.expect(body.errors).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(body.errors[0].extensions.code).to.eql('GRAPHQL_VALIDATION_FAILED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query UnknownField {\n  doesNotExist\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nAsks for a field that does not exist. Expect no `data` and `errors[0].extensions.code = GRAPHQL_VALIDATION_FAILED`."
+          }
+        },
+        {
+          "name": "Failure: syntax error",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null).to.be.true);",
+                  "pm.test('error code is GRAPHQL_PARSE_FAILED', () => {",
+                  "  pm.expect(body.errors).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(body.errors[0].extensions.code).to.eql('GRAPHQL_PARSE_FAILED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Broken {\n  health {\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSends a query that is cut off. Expect no `data` and `errors[0].extensions.code = GRAPHQL_PARSE_FAILED`. Postman may underline the query in red: that is the point of this request."
+          }
+        },
+        {
+          "name": "Failure: unknown route",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 404', () => pm.response.to.have.status(404));",
+                  "const body = pm.response.json();",
+                  "pm.test('error code is NOT_FOUND', () => pm.expect(body.error.code).to.eql('NOT_FOUND'));",
+                  "pm.test('requestId matches the X-Request-Id header', () => {",
+                  "  pm.expect(body.error.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/does-not-exist",
+              "host": ["{{baseUrl}}"],
+              "path": ["does-not-exist"]
+            },
+            "description": "**Role:** public.\n\nAny path the API does not serve. Expect 404 `{ error: { code: \"NOT_FOUND\", message, requestId } }`, where `requestId` matches the X-Request-Id header."
+          }
+        }
+      ]
+    }
+  ]
+}

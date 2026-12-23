@@ -1,0 +1,7 @@
+node_modules
+dist
+coverage
+src/graphql/generated
+.yarn
+yarn.lock
+pimp-my-tshirt-shop-backend-prompt.md

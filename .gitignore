@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+src/graphql/generated/
+.env
+.env.*
+!.env.example
+*.log
+.yarn/*
+!.yarn/releases
+!.yarn/plugins
+.pnp.*
+postman/*.postman_environment.json
+!postman/*.example.json
+newman/
+.vscode/

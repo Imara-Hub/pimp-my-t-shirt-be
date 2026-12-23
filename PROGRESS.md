@@ -1,0 +1,37 @@
+# Progress
+
+Updated after each feature is **confirmed** by the user. See `pimp-my-tshirt-shop-backend-prompt.md` section 7 for the full feature list.
+
+**Next:** Feature 2: Admin login and roles
+
+## Finished features
+
+| #   | Feature       | Confirmed on | Notes                                                                                                                                                                                                                                                                                                                              |
+| --- | ------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Project setup | 2026-12-23   | Env added: `NODE_ENV`, `PORT`, `MONGODB_URI`, `LOG_LEVEL`. TypeScript pinned to 6.0.x because typescript-eslint does not support 7 yet. `@public` / `@staff(roles)` guards are in place; `@staff` always fails with UNAUTHENTICATED until Feature 2 adds login. Deferred to Feature 18: graceful shutdown, CORS, security headers. |
+
+## Build order
+
+- [x] 1. Project setup
+- [ ] 2. Admin login and roles
+- [ ] 3. Audit log and shop settings
+- [ ] 4. Uploads
+- [ ] 5. Catalogue
+- [ ] 6. Online stock
+- [ ] 7. Customer records and phone confirmation
+- [ ] 8. Delivery
+- [ ] 9. Cart
+- [ ] 10. Checkout and orders
+- [ ] 11. Online payments
+- [ ] 12. Order processing
+- [ ] 13. Notifications
+- [ ] 14. TikTok live sessions
+- [ ] 18. Security and deployment (launch point)
+- [ ] 15. Custom DTF orders
+- [ ] 16. Discount codes
+- [ ] 17. Reports
+- [ ] 18. Security and deployment (repeat checks)
+
+## Follow-ups
+
+- Upgrade to TypeScript 7 once typescript-eslint supports it.

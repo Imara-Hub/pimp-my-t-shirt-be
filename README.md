@@ -1,0 +1,94 @@
+# Pimp My T-shirt Shop: backend
+
+GraphQL API for the Pimp My T-shirt online store and its admin dashboard. The storefront and dashboard
+are a separate Next.js repo. The full spec is in `pimp-my-tshirt-shop-backend-prompt.md`, and finished
+features are tracked in `PROGRESS.md`.
+
+## Requirements
+
+- Node.js 26
+- Yarn 4 (`corepack enable` once)
+- Docker Desktop (for the local MongoDB)
+
+## Getting started
+
+```sh
+yarn install          # also generates GraphQL resolver types
+cp .env.example .env  # your local settings; yarn dev reads .env (not committed)
+yarn db:up            # MongoDB 8 as a single-node replica set on localhost:27017
+yarn dev              # http://localhost:4000 (GraphQL at /graphql, GraphiQL in development)
+```
+
+Check it works: `curl http://localhost:4000/health` should return `{"status":"ok","db":"up",...}`.
+
+MongoDB must run as a replica set because the app uses transactions. The server refuses to start
+otherwise. `yarn db:down` stops the database and keeps its data in the `mongo-data` volume.
+
+## Scripts
+
+| Script                              | What it does                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------- |
+| `yarn dev`                          | Runs the server with reload, using `.env`                                 |
+| `yarn build` / `yarn start`         | Compiles to `dist/` / runs the compiled server                            |
+| `yarn codegen`                      | Regenerates `src/graphql/generated/` from the `.graphql` files            |
+| `yarn typecheck`                    | Codegen + TypeScript check                                                |
+| `yarn lint` / `yarn lint:fix`       | ESLint (type-aware)                                                       |
+| `yarn format` / `yarn format:check` | Prettier                                                                  |
+| `yarn test`                         | Vitest, with an in-memory MongoDB replica set (no Docker needed)          |
+| `yarn test:api`                     | Runs the Postman collection with Newman against a real server (see below) |
+| `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB container                                |
+
+## Environment variables
+
+The server reads `.env`. `.env.example` is the committed template: keep it up to date when a variable is added, but never put real secrets in it. Every variable is checked at startup. A bad value stops the server with a message that
+names the variable without printing its value.
+
+| Variable      | Default       | Notes                                 |
+| ------------- | ------------- | ------------------------------------- |
+| `NODE_ENV`    | `development` | `development`, `test` or `production` |
+| `PORT`        | `4000`        |                                       |
+| `MONGODB_URI` | (required)    | Must point at a replica set           |
+| `LOG_LEVEL`   | `info`        | pino level, or `silent`               |
+
+## How the code is organised
+
+```
+src/
+  config/     env validation, database connection
+  graphql/    Yoga setup, schema loading, context, access guards, errors, scalars
+  http/       Express app, /health, webhook router, HTTP errors
+  modules/    one folder per feature (schema.graphql, model.ts, service.ts, resolvers.ts, tests)
+  lib/        logger, transactions, request id
+  shared/     error codes, roles
+  scripts/    test-api runner (seed scripts come with later features)
+test/         cross-cutting tests and test helpers
+postman/      Postman collection and example environment
+```
+
+### Conventions
+
+- **Access is denied by default.** Every Query and Mutation field must be marked `@public` or
+  `@staff(roles: [...])` in its schema. The server will not start if one is missing. OWNER always passes
+  `@staff`. `@staff` can also go on any other field, such as a product's cost.
+- **Errors:** throw `AppError(code, message)` from services. Clients get `errors[].extensions.code`, a
+  stable code that the frontend translates. Any other error is logged and returned as `INTERNAL_ERROR`
+  with a `requestId`. Non-GraphQL routes answer `{ error: { code, message, requestId } }`.
+- **Transactions:** `withTransaction(async (session) => { ... })` in `src/lib/transactions.ts`. Pass
+  `{ session }` to every query inside, and do no side effects there, because it may be retried.
+- **Webhooks** are mounted under `/webhooks` before any body parser and get `req.body` as a raw `Buffer`
+  so signatures can be checked.
+- **Logs** are JSON from pino, pretty-printed in development. Passwords, tokens, OTPs, phone numbers and
+  auth headers are redacted (`src/lib/logger.ts`).
+- Every response has an `X-Request-Id` header, which also appears in the logs and error bodies.
+
+## Postman
+
+Import `postman/pimp-my-t-shirt.postman_collection.json`. Copy
+`postman/local.postman_environment.example.json`, import it and select it. It sets `baseUrl` to
+`http://localhost:4000`. The collection has one folder per feature, in build order. Every request has
+test scripts that check `data` and `errors`, not only the status code.
+
+`yarn test:api` runs the whole collection from the terminal. Each run starts a brand-new in-memory
+MongoDB, starts the API against it on a free port, runs Newman, then throws everything away. It never
+reads `.env` and refuses any non-local database, so it cannot touch real data and is safe to run any
+number of times.
