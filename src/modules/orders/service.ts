@@ -242,28 +242,6 @@ async function createOrder(
 
   const orderId = new Types.ObjectId();
   const now = new Date();
-  const reservation = await reserveStock(
-    {
-      lines: quote.lines.map((l) => ({ variantId: l.line.variantId, quantity: l.line.quantity })),
-      reference: `${ORDER_REFERENCE_PREFIX}${orderId.toHexString()}`,
-    },
-    session,
-  );
-  // Live prices: the units are counted in this transaction, like the stock (Feature 14).
-  if (quote.live) {
-    await takeLiveUnits(
-      quote.live,
-      quote.lines
-        .filter((l) => l.live)
-        .map((l) => ({ productId: l.view!.product._id, quantity: l.line.quantity })),
-      input.customer.phone,
-      session,
-    );
-  }
-  // The code's use is counted in this transaction, like the stock (Feature 16).
-  if (quote.appliedDiscount) {
-    await takeDiscountUse(quote.appliedDiscount.id, input.customer.phone, session);
-  }
   const customer = await recordCustomerFromOrder(
     {
       phone: input.customer.phone,
@@ -287,6 +265,32 @@ async function createOrder(
     : null;
   const settings = await getSettings(session);
 
+  // Writes many checkouts share (the variant's stock, the live product, the discount code, the
+  // order counter) come last, back to back: a transaction holds a document it wrote until it
+  // commits, and a parallel checkout writing the same one waits for a retry meanwhile (a TikTok
+  // live sends many at once).
+  // Live prices: the units are counted in this transaction, like the stock (Feature 14).
+  if (quote.live) {
+    await takeLiveUnits(
+      quote.live,
+      quote.lines
+        .filter((l) => l.live)
+        .map((l) => ({ productId: l.view!.product._id, quantity: l.line.quantity })),
+      customer.phone,
+      session,
+    );
+  }
+  const reservation = await reserveStock(
+    {
+      lines: quote.lines.map((l) => ({ variantId: l.line.variantId, quantity: l.line.quantity })),
+      reference: `${ORDER_REFERENCE_PREFIX}${orderId.toHexString()}`,
+    },
+    session,
+  );
+  // The code's use is counted in this transaction, like the stock (Feature 16).
+  if (quote.appliedDiscount) {
+    await takeDiscountUse(quote.appliedDiscount.id, customer.phone, session);
+  }
   const record = await newOrderRecord(session, {
     _id: orderId,
     clientRequestId: input.clientRequestId,

@@ -11,7 +11,9 @@ export default defineConfig(({ mode }) => ({
     alias: { graphql: require.resolve('graphql') },
   },
   test: {
-    include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
+    // `yarn test:load` (vitest --mode load) runs only the load tests.
+    include:
+      mode === 'load' ? ['test/load/**/*.load.ts'] : ['src/**/*.test.ts', 'test/**/*.test.ts'],
     globalSetup: ['test/setup/mongo.ts'],
     env: {
       NODE_ENV: 'test',
@@ -30,6 +32,8 @@ export default defineConfig(({ mode }) => ({
       LOCAL_STORAGE_DIR: '.storage-test-unused',
       // `yarn test:s3` (vitest --mode s3): run the S3 adapter test against the local SeaweedFS.
       ...(mode === 's3' ? { S3_TEST_ENDPOINT: 'http://localhost:8333' } : {}),
+      // The load test gives every buyer its own IP through X-Forwarded-For.
+      ...(mode === 'load' ? { TRUST_PROXY: '1' } : {}),
     },
     testTimeout: 30_000,
     hookTimeout: 120_000,

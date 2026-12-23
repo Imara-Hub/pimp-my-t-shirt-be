@@ -19,11 +19,6 @@ export interface LiveSessionRecord {
   discountsAllowed: boolean;
   /** Times the link was opened. */
   visits: number;
-  /**
-   * Checkouts at the live price. Written by every live checkout in its transaction, so a checkout
-   * and the session ending can never both succeed on stale data (they conflict and one retries).
-   */
-  checkouts: number;
   startedAt: Date | null;
   endedAt: Date | null;
   createdBy: Types.ObjectId;
@@ -41,7 +36,6 @@ const sessionSchema = new Schema<LiveSessionRecord>(
     payOnDeliveryEnabled: { type: Boolean, required: true, default: true },
     discountsAllowed: { type: Boolean, required: true, default: false },
     visits: { type: Number, required: true, default: 0 },
-    checkouts: { type: Number, required: true, default: 0 },
     startedAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, required: true },
@@ -79,6 +73,14 @@ export interface LiveProductRecord {
   maxPerBuyer: number | null;
   active: boolean;
   position: number;
+  /**
+   * True once the session left LIVE. Ending a session (or changing it while live) writes every one
+   * of its products in the same transaction, and a checkout writes the products it sells, so the
+   * two can never both commit from an old read: a checkout racing the end retries and sees it.
+   */
+  closed: boolean;
+  /** Last time the session changed while live (see `closed`). */
+  sessionChangedAt: Date | null;
 }
 
 const productSchema = new Schema<LiveProductRecord>(
@@ -91,6 +93,8 @@ const productSchema = new Schema<LiveProductRecord>(
     maxPerBuyer: { type: Number, default: null, min: 1 },
     active: { type: Boolean, required: true, default: true },
     position: { type: Number, required: true, default: 0 },
+    closed: { type: Boolean, required: true, default: false },
+    sessionChangedAt: { type: Date, default: null },
   },
   { versionKey: false },
 );

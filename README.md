@@ -39,6 +39,7 @@ otherwise. `yarn db:down` stops the database and keeps its data in the `mongo-da
 | `yarn test`                         | Vitest, with an in-memory MongoDB replica set (no Docker needed)          |
 | `yarn test:api`                     | Runs the Postman collection with Newman against a real server (see below) |
 | `yarn test:s3`                      | Checks the S3 adapter against the local SeaweedFS (needs `yarn db:up`)    |
+| `yarn test:load`                    | Load test of the TikTok live checkout (see Security and deployment)       |
 | `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB and storage containers                   |
 | `yarn storage:init`                 | Creates the buckets named in `.env` if they are missing                   |
 
@@ -47,12 +48,16 @@ otherwise. `yarn db:down` stops the database and keeps its data in the `mongo-da
 The server reads `.env`. `.env.example` is the committed template: keep it up to date when a variable is added, but never put real secrets in it. Every variable is checked at startup. A bad value stops the server with a message that
 names the variable without printing its value.
 
-| Variable      | Default       | Notes                                 |
-| ------------- | ------------- | ------------------------------------- |
-| `NODE_ENV`    | `development` | `development`, `test` or `production` |
-| `PORT`        | `4000`        |                                       |
-| `MONGODB_URI` | (required)    | Must point at a replica set           |
-| `LOG_LEVEL`   | `info`        | pino level, or `silent`               |
+| Variable       | Default                 | Notes                                                                                 |
+| -------------- | ----------------------- | ------------------------------------------------------------------------------------- |
+| `NODE_ENV`     | `development`           | `development`, `test` or `production`                                                 |
+| `PORT`         | `4000`                  |                                                                                       |
+| `MONGODB_URI`  | (required)              | Must point at a replica set                                                           |
+| `LOG_LEVEL`    | `info`                  | pino level, or `silent`                                                               |
+| `CORS_ORIGINS` | `http://localhost:3000` | Browser origins allowed to call `/graphql`, comma-separated; https only in production |
+| `TRUST_PROXY`  | `0`                     | Number of proxies in front of the app (for real client IPs)                           |
+
+The rest are described in `.env.example`.
 
 ## How the code is organised
 
@@ -387,6 +392,23 @@ in Africa/Dar_es_Salaam, at most 366 days; an order belongs to the day it was pl
 - `stockValueReport`: today's online stock at cost and at selling price (unknown costs apart).
 - `reportCsv(report, period, language)`: any of these as CSV (TOTAL row last). Cells that a
   spreadsheet would run as formulas are prefixed with an apostrophe.
+
+### Security and deployment
+
+- **Limits:** GraphQL queries at most 12 levels deep and cost 10 000 (each field times the page
+  sizes above it; a `first` variable counts as 100), 10 000 tokens, one operation per request,
+  introspection off in production. Errors `QUERY_TOO_DEEP` and `QUERY_TOO_COMPLEX` with `details.max`.
+- **CORS** only for `CORS_ORIGINS`. **CSRF:** a request with the refresh cookie must be JSON and
+  come from an allowed origin (or none, like Postman), else `403 CSRF_REJECTED`.
+- **Headers:** nosniff, no framing, no referrer, a CSP that loads nothing, HSTS in production.
+- **Graceful shutdown** on SIGTERM: `/health` answers 503, connections drain, the job scheduler
+  stops and waits for running jobs, then the database closes (25 s at most).
+- **Docker:** `docker build -t pimp-my-t-shirt-be .` (non-root, health check). **CI:**
+  `.github/workflows/ci.yml` (format, lint, typecheck, tests, build, Newman, image build).
+- Guides: [docs/deployment.md](docs/deployment.md) and
+  [docs/backup-and-restore.md](docs/backup-and-restore.md).
+- **Load test:** `yarn test:load` runs many buyers through the live checkout over HTTP
+  (`LOAD_BUYERS`, `LOAD_CONCURRENCY`, `LOAD_LIMIT`) and checks that nobody gets past the live limit.
 
 ### Conventions
 

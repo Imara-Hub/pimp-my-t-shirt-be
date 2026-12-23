@@ -1,0 +1,19 @@
+# Only what the image build needs is sent to Docker.
+node_modules
+dist
+coverage
+newman
+.git
+.github
+.vscode
+.storage*
+.env
+.env.*
+!.env.example
+*.log
+postman
+docs
+test
+docker
+docker-compose.yml
+src/graphql/generated

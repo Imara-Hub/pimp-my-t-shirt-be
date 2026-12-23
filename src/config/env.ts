@@ -39,6 +39,33 @@ const EnvSchema = z
     COOKIE_SECURE: z.stringbool().default(true),
     COOKIE_DOMAIN: optionalString,
 
+    // Security and deployment (Feature 18)
+    /**
+     * Browser origins allowed to call /graphql (the storefront and the dashboard), comma-separated,
+     * e.g. https://pimpmytshirt.co.tz,https://admin.pimpmytshirt.co.tz. HTTPS only in production.
+     */
+    CORS_ORIGINS: z
+      .string()
+      .default('http://localhost:3000')
+      .transform((v) =>
+        v
+          .split(',')
+          .map((o) => o.trim())
+          .filter(Boolean),
+      )
+      .pipe(
+        z.array(
+          z.url().refine((o) => URL.parse(o)?.origin === o, {
+            message: 'each origin is scheme://host[:port] with nothing after it',
+          }),
+        ),
+      ),
+    /**
+     * How many proxies sit in front of the server (load balancer, CDN), so req.ip is the buyer's
+     * address for the rate limits. 0 = none (the default; never trust a header you did not set).
+     */
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+
     // File storage (Feature 4)
     STORAGE_DRIVER: z.enum(['s3', 'local']).default('s3'),
     S3_ENDPOINT: optionalString.pipe(z.url().optional()),
@@ -104,6 +131,15 @@ const EnvSchema = z
     message: 'is required when PAYMENT_DRIVER=mock',
     path: ['MOCK_PAYMENT_WEBHOOK_SECRET'],
   })
+  .refine(
+    (env) =>
+      env.NODE_ENV !== 'production' ||
+      (env.CORS_ORIGINS.length > 0 && env.CORS_ORIGINS.every((o) => o.startsWith('https://'))),
+    {
+      message: 'must list the https origins of the storefront and dashboard in production',
+      path: ['CORS_ORIGINS'],
+    },
+  )
   .refine((env) => env.NODE_ENV !== 'production' || env.STORAGE_DRIVER === 's3', {
     message: 'must be s3 in production (local storage is for tests only)',
     path: ['STORAGE_DRIVER'],

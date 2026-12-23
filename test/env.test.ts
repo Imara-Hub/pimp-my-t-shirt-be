@@ -33,6 +33,8 @@ describe('env validation', () => {
       BCRYPT_COST: 12,
       COOKIE_SAMESITE: 'none',
       COOKIE_SECURE: true,
+      CORS_ORIGINS: ['http://localhost:3000'],
+      TRUST_PROXY: 0,
       STORAGE_DRIVER: 's3',
       ...s3,
       S3_REGION: 'auto',
@@ -61,6 +63,41 @@ describe('env validation', () => {
 
   it('an empty SETUP_TOKEN means not set (as copied from .env.example)', () => {
     expect(parseEnv({ ...valid, SETUP_TOKEN: '' }).SETUP_TOKEN).toBeUndefined();
+  });
+
+  it('CORS_ORIGINS is a comma-separated list of bare origins; TRUST_PROXY a number', () => {
+    const env = parseEnv({
+      ...valid,
+      CORS_ORIGINS: ' https://shop.example.co.tz , https://admin.example.co.tz ',
+      TRUST_PROXY: '1',
+    });
+    expect(env.CORS_ORIGINS).toEqual(['https://shop.example.co.tz', 'https://admin.example.co.tz']);
+    expect(env.TRUST_PROXY).toBe(1);
+    expect(parseEnv(valid)).toMatchObject({
+      CORS_ORIGINS: ['http://localhost:3000'],
+      TRUST_PROXY: 0,
+    });
+    expect(() => parseEnv({ ...valid, CORS_ORIGINS: 'https://shop.example.co.tz/path' })).toThrow(
+      EnvError,
+    );
+    expect(() => parseEnv({ ...valid, CORS_ORIGINS: 'shop.example.co.tz' })).toThrow(EnvError);
+    expect(() => parseEnv({ ...valid, TRUST_PROXY: 'true' })).toThrow(EnvError);
+  });
+
+  it('production needs https CORS origins', () => {
+    const message = (source: Record<string, string | undefined>) => {
+      try {
+        parseEnv(source);
+        return '';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    const production = { ...valid, NODE_ENV: 'production' };
+    expect(message(production)).toContain('CORS_ORIGINS');
+    expect(message({ ...production, CORS_ORIGINS: 'https://shop.example.co.tz' })).not.toContain(
+      'CORS_ORIGINS',
+    );
   });
 
   it('coerces PORT from a string', () => {

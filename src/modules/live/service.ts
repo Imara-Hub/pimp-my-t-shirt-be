@@ -156,6 +156,22 @@ async function writeProducts(
   }
 }
 
+/**
+ * Writes every product of a session, in the caller's transaction: a checkout taking live units at
+ * the same time conflicts with it and retries with the new state (see LiveProductRecord.closed).
+ */
+async function touchLiveProducts(
+  sessionId: Types.ObjectId,
+  session: ClientSession,
+  set: { closed?: boolean } = {},
+): Promise<void> {
+  await LiveProductModel.updateMany(
+    { sessionId },
+    { $set: { sessionChangedAt: new Date(), ...set } },
+    { session },
+  );
+}
+
 export function liveProductsOf(
   sessionId: Types.ObjectId,
   session?: ClientSession,
@@ -295,6 +311,8 @@ export async function updateLiveSession(
       throw new AppError(ErrorCode.INVALID_STATUS_TRANSITION, 'The session changed meanwhile');
     }
     if (input.products) await writeProducts(id, input.products, session);
+    // A checkout that read the old session must not commit next to this change.
+    if (before.status === LiveSessionStatus.LIVE) await touchLiveProducts(id, session);
     const after = await sessionIn(id, session);
     await audit(actor, 'live.update', beforeSnapshot, after, session);
     return after;
@@ -353,6 +371,10 @@ async function moveSession(
   ).lean<LiveSessionRecord>();
   if (!moved)
     throw new AppError(ErrorCode.INVALID_STATUS_TRANSITION, 'The session changed meanwhile');
+  if (to === LiveSessionStatus.LIVE) await touchLiveProducts(id, session, { closed: false });
+  else if (before.status === LiveSessionStatus.LIVE) {
+    await touchLiveProducts(id, session, { closed: true });
+  }
   await audit(actor, 'live.status', await snapshot(before, session), moved, session);
   return moved;
 }
@@ -582,9 +604,10 @@ export async function liveOffer(
 
 /**
  * Checkout, inside its transaction: takes the live units of the order, so parallel buyers can never
- * go past a live limit or a per-buyer maximum (conditional updates, like stock). First writes to the
- * session itself, so a session ended meanwhile refuses the checkout (LIVE_ENDED) instead of giving
- * the live price.
+ * go past a live limit or a per-buyer maximum (conditional updates, like stock). The session is not
+ * written (every live checkout would queue on it): ending it writes its products, which this
+ * writes too, so a session ended meanwhile refuses the checkout (LIVE_ENDED) instead of giving the
+ * live price.
  */
 export async function takeLiveUnits(
   offer: LiveOffer,
@@ -592,14 +615,17 @@ export async function takeLiveUnits(
   phone: string,
   session: ClientSession,
 ): Promise<void> {
+  const ended = () =>
+    new AppError(ErrorCode.LIVE_ENDED, 'The live session has ended. Check the new prices.');
+  // Read again in this transaction (a read, so parallel checkouts do not queue on it): its end
+  // time may have passed or been moved since the cart was quoted.
   const now = new Date();
-  const open = await LiveSessionModel.updateOne(
-    { _id: offer.session._id, ...liveNowFilter(now) },
-    { $inc: { checkouts: 1 } },
-    { session },
-  );
-  if (open.matchedCount === 0) {
-    throw new AppError(ErrorCode.LIVE_ENDED, 'The live session has ended. Check the new prices.');
+  if (
+    !(await LiveSessionModel.exists({ _id: offer.session._id, ...liveNowFilter(now) }).session(
+      session,
+    ))
+  ) {
+    throw ended();
   }
   for (const [productHex, quantity] of byProduct(lines)) {
     const productId = new Types.ObjectId(productHex);
@@ -608,6 +634,7 @@ export async function takeLiveUnits(
         sessionId: offer.session._id,
         productId,
         active: true,
+        closed: { $ne: true },
         $or: [
           { quantityLimit: null },
           { $expr: { $lte: [{ $add: ['$sold', quantity] }, '$quantityLimit'] } },
@@ -624,6 +651,7 @@ export async function takeLiveUnits(
           session,
         },
       ).lean<LiveProductRecord>();
+      if (current?.closed) throw ended();
       throw new AppError(ErrorCode.LIVE_SOLD_OUT, 'Not that many left at the live price', {
         productId: productHex,
         left: current ? (liveLeft(current) ?? 0) : 0,

@@ -377,6 +377,43 @@ describe('live prices', () => {
     ).rejects.toMatchObject({ code: 'LIVE_ENDED' });
   });
 
+  it('ending the session while buyers check out: no order placed after the end gets the live price', async () => {
+    const s = await liveSession();
+    const carts = await Promise.all(Array.from({ length: 12 }, () => liveCart(s.code)));
+    const results = await Promise.allSettled([
+      ...carts.slice(0, 6).map((t) => checkout(t)),
+      live.setLiveSessionStatus(manager, s._id, 'ENDED'),
+      ...carts.slice(6).map((t) => checkout(t)),
+    ]);
+    const ended = (await LiveSessionModel.findById(s._id).lean())!;
+    expect(ended.status).toBe('ENDED');
+    const placed = await OrderModel.find({ liveSessionId: s._id }).lean<OrderRecord[]>();
+    // Every live order committed before the end did; the rest were refused or re-priced.
+    for (const o of placed)
+      expect(o.createdAt.getTime()).toBeLessThanOrEqual(ended.endedAt!.getTime());
+    for (const r of results) {
+      if (r.status === 'rejected') {
+        expect(['LIVE_ENDED', 'CART_NOT_READY', 'PRICE_CHANGED']).toContain(
+          (r.reason as { code?: string }).code,
+        );
+      }
+    }
+    const row = await productRow(s);
+    expect(row).toMatchObject({ closed: true, sold: placed.length });
+    // A checkout that read the session before the end is refused.
+    const offer = { session: { ...s }, products: new Map() };
+    await expect(
+      VariantModel.db.transaction((session) =>
+        live.takeLiveUnits(
+          offer,
+          [{ productId: product._id, quantity: 1 }],
+          '+255710000002',
+          session,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: 'LIVE_ENDED' });
+  });
+
   it('pay on delivery switched off for the session: live lines can only be paid online', async () => {
     const s = await newSession();
     await live.updateLiveSession(manager, s._id, { payOnDeliveryEnabled: false });

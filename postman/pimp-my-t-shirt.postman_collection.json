@@ -25023,7 +25023,8 @@
                   "",
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
-                  "pm.environment.set('procCode', body.data.devSmsInbox[0].text.match(/\\b(\\d{6})\\b/)[1]);"
+                  "// The newest SMS with a code: the notification job may send this phone another SMS meanwhile.",
+                  "pm.environment.set('procCode', body.data.devSmsInbox.map(s => s.text.match(/\\b(\\d{6})\\b/)).find(Boolean)[1]);"
                 ]
               }
             }
@@ -27012,7 +27013,8 @@
                   "",
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
-                  "pm.environment.set('procCode', body.data.devSmsInbox[0].text.match(/\\b(\\d{6})\\b/)[1]);"
+                  "// The newest SMS with a code: the notification job may send this phone another SMS meanwhile.",
+                  "pm.environment.set('procCode', body.data.devSmsInbox.map(s => s.text.match(/\\b(\\d{6})\\b/)).find(Boolean)[1]);"
                 ]
               }
             }
@@ -27798,7 +27800,8 @@
                   "",
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
-                  "pm.environment.set('procCode', body.data.devSmsInbox[0].text.match(/\\b(\\d{6})\\b/)[1]);"
+                  "// The newest SMS with a code: the notification job may send this phone another SMS meanwhile.",
+                  "pm.environment.set('procCode', body.data.devSmsInbox.map(s => s.text.match(/\\b(\\d{6})\\b/)).find(Boolean)[1]);"
                 ]
               }
             }
@@ -29712,7 +29715,8 @@
                   "",
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
-                  "pm.environment.set('procCode', body.data.devSmsInbox[0].text.match(/\\b(\\d{6})\\b/)[1]);"
+                  "// The newest SMS with a code: the notification job may send this phone another SMS meanwhile.",
+                  "pm.environment.set('procCode', body.data.devSmsInbox.map(s => s.text.match(/\\b(\\d{6})\\b/)).find(Boolean)[1]);"
                 ]
               }
             }
@@ -30062,7 +30066,7 @@
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
                   "",
-                  "pm.test('newest SMS: order confirmed (Swahili)', () => pm.expect(body.data.devSmsInbox[0].text).to.include('imethibitishwa'));"
+                  "pm.test('an SMS: order confirmed (Swahili)', () => pm.expect(body.data.devSmsInbox.some(s => s.text.includes('imethibitishwa'))).to.be.true);"
                 ]
               }
             }
@@ -42304,6 +42308,390 @@
               "path": ["graphql"]
             },
             "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 Security",
+      "description": "Security headers, CORS allowlist (`CORS_ORIGINS`), CSRF protection for the refresh cookie, GraphQL cost and depth limits, no batching, introspection off in production.",
+      "item": [
+        {
+          "name": "Security headers on /health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const h = (k) => pm.response.headers.get(k);",
+                  "",
+                  "pm.test('nosniff', () => pm.expect(h('X-Content-Type-Options')).to.eql('nosniff'));",
+                  "pm.test('no framing', () => pm.expect(h('X-Frame-Options')).to.eql('DENY'));",
+                  "pm.test('no referrer', () => pm.expect(h('Referrer-Policy')).to.eql('no-referrer'));",
+                  "pm.test('CSP loads nothing', () => pm.expect(h('Content-Security-Policy')).to.include(\"default-src 'none'\"));",
+                  "pm.test('no X-Powered-By', () => pm.expect(h('X-Powered-By')).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "**Role:** Public.\n\nEvery response forbids MIME sniffing, framing and loading anything (the API serves no pages). HSTS is added only in production."
+          }
+        },
+        {
+          "name": "CORS preflight from the dashboard origin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const h = (k) => pm.response.headers.get(k);",
+                  "",
+                  "pm.test('204', () => pm.response.to.have.status(204));",
+                  "pm.test('this origin is allowed', () => pm.expect(h('Access-Control-Allow-Origin')).to.eql(pm.environment.get('corsOrigin')));",
+                  "pm.test('with credentials', () => pm.expect(h('Access-Control-Allow-Credentials')).to.eql('true'));",
+                  "pm.test('authorization header allowed', () => pm.expect(h('Access-Control-Allow-Headers')).to.include('authorization'));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{corsOrigin}}"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "POST"
+              },
+              {
+                "key": "Access-Control-Request-Headers",
+                "value": "content-type, authorization"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nAn origin in `CORS_ORIGINS` (here `{{corsOrigin}}`) may call the API with credentials (the refresh cookie)."
+          }
+        },
+        {
+          "name": "Failure: CORS preflight from another site",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const h = (k) => pm.response.headers.get(k);",
+                  "",
+                  "pm.test('403', () => pm.response.to.have.status(403));",
+                  "pm.test('no CORS headers', () => pm.expect(h('Access-Control-Allow-Origin')).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "https://evil.example"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "POST"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nAny other origin is refused, so a browser page on another site cannot call the API."
+          }
+        },
+        {
+          "name": "Failure: refresh cookie sent from another site (CSRF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('403', () => pm.response.to.have.status(403));",
+                  "pm.test('CSRF_REJECTED', () => pm.expect(body.errors[0].extensions.code).to.eql('CSRF_REJECTED'));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "https://evil.example"
+              },
+              {
+                "key": "Cookie",
+                "value": "pmt_rt=not-a-real-token"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nA request carrying the refresh cookie must be JSON, and if it has an Origin it must be allowed. Postman sends no Origin, so the normal requests pass.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"query\": \"mutation { refreshSession { accessToken } }\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Failure: refresh cookie in a form post (CSRF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('403', () => pm.response.to.have.status(403));",
+                  "pm.test('CSRF_REJECTED', () => pm.expect(body.errors[0].extensions.code).to.eql('CSRF_REJECTED'));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Cookie",
+                "value": "pmt_rt=not-a-real-token"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nA plain form post needs no CORS preflight, so it is refused when it carries the cookie, with or without an Origin.",
+            "body": {
+              "mode": "raw",
+              "raw": "query=mutation%20%7B%20refreshSession%20%7B%20accessToken%20%7D%20%7D",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Failure: query too costly",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is QUERY_TOO_COMPLEX', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('QUERY_TOO_COMPLEX'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "pm.test('the limit is in details', () => pm.expect(body.errors[0].extensions.details.max).to.eql(10000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query TooCostly {\n  p0: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p1: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p2: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p3: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p4: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p5: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p6: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p7: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p8: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p9: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p10: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p11: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p12: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p13: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p14: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p15: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p16: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p17: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p18: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p19: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p20: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p21: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p22: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p23: products(first: 100) { edges { node { id slug name { sw en } } } }\n  p24: products(first: 100) { edges { node { id slug name { sw en } } } }\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nEach field costs 1 times the page sizes above it (a `first` variable counts as 100). Limit 10 000; this asks for 25 lists of 100 products. Depth is limited to 12 levels (tested in Vitest)."
+          }
+        },
+        {
+          "name": "Failure: batched request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused', () => pm.expect(pm.response.code).to.be.at.least(400));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nOne operation per request: a JSON array is refused (batching would get around the limits and the rate limits).",
+            "body": {
+              "mode": "raw",
+              "raw": "[{\"query\": \"{ __typename }\"}, {\"query\": \"{ __typename }\"}]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Introspection works in development",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "pm.test('schema readable here', () => pm.expect(body.data.__schema.queryType.name).to.eql('Query'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query { __schema { queryType { name } } }\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** Public.\n\nOff in production (`NODE_ENV=production`): the schema is not published there."
           }
         }
       ]
