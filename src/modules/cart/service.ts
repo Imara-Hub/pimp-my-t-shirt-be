@@ -1,0 +1,411 @@
+import { Types, type ClientSession } from 'mongoose';
+import { z } from 'zod';
+import { AppError, notFound } from '../../graphql/errors.js';
+import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
+import { newSecretToken, sha256Hex } from '../../lib/secret-token.js';
+import { parseInput } from '../../lib/validate.js';
+import {
+  CART_CREATES_PER_IP,
+  CART_LIMIT_WINDOW_SECONDS,
+  CART_TTL_DAYS,
+  CART_WRITES_PER_IP,
+  CartIssueCode,
+  MAX_CART_LINES,
+  MAX_LINE_QUANTITY,
+  PaymentMethod,
+} from '../../shared/cart.js';
+import { DeliveryMethod } from '../../shared/delivery.js';
+import { ErrorCode } from '../../shared/error-codes.js';
+import { zObjectId } from '../../shared/schemas.js';
+import { variantPrice } from '../catalogue/pricing.js';
+import { loadSaleViews, type SaleView } from '../catalogue/service.js';
+import { quoteDelivery, type DeliveryQuote } from '../delivery/service.js';
+import { availableOf } from '../stock/service.js';
+import { CartModel, type CartLineRecord, type CartRecord } from './model.js';
+
+/** Who is calling, for the per-IP limits. */
+export interface CartMeta {
+  ip: string | null;
+}
+
+const TOO_MANY = 'Too many cart changes. Try again later.';
+export const cartLimits = {
+  createsByIp: new AttemptLimiter(
+    'cart_create_ip',
+    CART_CREATES_PER_IP,
+    CART_LIMIT_WINDOW_SECONDS,
+    TOO_MANY,
+  ),
+  writesByIp: new AttemptLimiter(
+    'cart_write_ip',
+    CART_WRITES_PER_IP,
+    CART_LIMIT_WINDOW_SECONDS,
+    TOO_MANY,
+  ),
+};
+
+const expiry = () => new Date(Date.now() + CART_TTL_DAYS * 24 * 60 * 60 * 1000);
+const ipOf = (meta: CartMeta) => ipKey(meta.ip);
+
+// --- the cart itself --------------------------------------------------------------------------
+
+const cartNotFound = () => notFound('Cart');
+
+/** The cart this token opens. A wrong, expired or malformed token gives NOT_FOUND, never more. */
+async function requireCart(token: unknown): Promise<CartRecord> {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 100) throw cartNotFound();
+  const cart = await CartModel.findOne({
+    tokenHash: sha256Hex(token),
+    expiresAt: { $gt: new Date() },
+  }).lean<CartRecord>();
+  if (!cart) throw cartNotFound();
+  return cart;
+}
+
+const reload = async (id: Types.ObjectId): Promise<CartRecord> => {
+  const cart = await CartModel.findById(id).lean<CartRecord>();
+  if (!cart) throw cartNotFound();
+  return cart;
+};
+
+/** A new, empty cart. The token is returned once: only its hash is stored. */
+export async function createCart(meta: CartMeta): Promise<{ token: string; cart: CartRecord }> {
+  await cartLimits.createsByIp.hit(ipOf(meta));
+  const token = newSecretToken();
+  const doc = await CartModel.create({ tokenHash: sha256Hex(token), expiresAt: expiry() });
+  return { token, cart: doc.toObject<CartRecord>() };
+}
+
+export async function getCart(token: unknown): Promise<CartRecord> {
+  return requireCart(token);
+}
+
+// --- lines ------------------------------------------------------------------------------------
+
+const zQuantity = z.number().int().min(1).max(MAX_LINE_QUANTITY);
+const AddItemInput = z.object({ variantId: zObjectId, quantity: zQuantity }).strict();
+const SetQuantityInput = z
+  .object({ variantId: zObjectId, quantity: z.number().int().min(0).max(MAX_LINE_QUANTITY) })
+  .strict();
+
+const lineOf = (cart: CartRecord, variantId: Types.ObjectId) =>
+  cart.lines.find((l) => l.variantId.equals(variantId));
+
+/** The variant if it can be bought now, else PRODUCT_UNAVAILABLE. */
+async function requireSellable(variantId: Types.ObjectId): Promise<SaleView> {
+  const view = (await loadSaleViews([variantId])).get(variantId.toHexString());
+  if (!view?.sellable) {
+    throw new AppError(ErrorCode.PRODUCT_UNAVAILABLE, 'This item is not for sale', {
+      variantId: variantId.toHexString(),
+    });
+  }
+  return view;
+}
+
+/** Refuses a quantity the shop cannot sell now. The number left is given only in that case. */
+function checkStock(view: SaleView, quantity: number): void {
+  const left = availableOf(view.variant);
+  const variantId = view.variant._id.toHexString();
+  if (left <= 0)
+    throw new AppError(ErrorCode.OUT_OF_STOCK, 'This item is out of stock', { variantId });
+  if (quantity > left) {
+    throw new AppError(ErrorCode.NOT_ENOUGH_STOCK, `Only ${left} left`, {
+      variantId,
+      available: left,
+    });
+  }
+}
+
+const lineLimit = () =>
+  new AppError(ErrorCode.CART_LIMIT, `At most ${MAX_LINE_QUANTITY} of one item`, {
+    max: MAX_LINE_QUANTITY,
+  });
+
+/**
+ * Adds to the cart; an item already in it gets the quantities added. Safe when the same buyer adds
+ * from two tabs at once: each step is one conditional update, retried if the cart changed between.
+ */
+export async function addCartItem(
+  token: unknown,
+  rawInput: unknown,
+  meta: CartMeta,
+): Promise<CartRecord> {
+  const input = parseInput(AddItemInput, rawInput);
+  const variantId = new Types.ObjectId(input.variantId);
+  await cartLimits.writesByIp.hit(ipOf(meta));
+  let cart = await requireCart(token);
+  const view = await requireSellable(variantId);
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const existing = lineOf(cart, variantId);
+    const wanted = (existing?.quantity ?? 0) + input.quantity;
+    if (wanted > MAX_LINE_QUANTITY) throw lineLimit();
+    checkStock(view, wanted);
+    const result = existing
+      ? await CartModel.updateOne(
+          {
+            _id: cart._id,
+            lines: {
+              $elemMatch: { variantId, quantity: { $lte: MAX_LINE_QUANTITY - input.quantity } },
+            },
+          },
+          { $inc: { 'lines.$.quantity': input.quantity }, $set: { expiresAt: expiry() } },
+        )
+      : await addLine(cart, variantId, input.quantity, variantPrice(view.variant, view.product));
+    if (result.modifiedCount === 1) return reload(cart._id);
+    cart = await reload(cart._id); // changed meanwhile: decide again from what it holds now
+  }
+  throw new AppError(ErrorCode.TOO_MANY_REQUESTS, TOO_MANY);
+}
+
+async function addLine(
+  cart: CartRecord,
+  variantId: Types.ObjectId,
+  quantity: number,
+  price: number,
+) {
+  if (cart.lines.length >= MAX_CART_LINES) {
+    throw new AppError(ErrorCode.CART_LIMIT, `At most ${MAX_CART_LINES} different items`, {
+      max: MAX_CART_LINES,
+    });
+  }
+  const line: CartLineRecord = { variantId, quantity, seenUnitPrice: price, addedAt: new Date() };
+  return CartModel.updateOne(
+    // Only if no other request added this item, and there is still room.
+    {
+      _id: cart._id,
+      'lines.variantId': { $ne: variantId },
+      [`lines.${MAX_CART_LINES - 1}`]: { $exists: false },
+    },
+    { $push: { lines: line }, $set: { expiresAt: expiry() } },
+  );
+}
+
+/** Sets a line's quantity; 0 removes it. Only a larger quantity is checked against stock. */
+export async function setCartItemQuantity(
+  token: unknown,
+  rawInput: unknown,
+  meta: CartMeta,
+): Promise<CartRecord> {
+  const input = parseInput(SetQuantityInput, rawInput);
+  const variantId = new Types.ObjectId(input.variantId);
+  await cartLimits.writesByIp.hit(ipOf(meta));
+  const cart = await requireCart(token);
+  if (input.quantity === 0) return pullLine(cart, variantId);
+  const existing = lineOf(cart, variantId);
+  if (!existing) throw notFound('Cart item');
+  if (input.quantity > existing.quantity)
+    checkStock(await requireSellable(variantId), input.quantity);
+  const result = await CartModel.updateOne(
+    { _id: cart._id, 'lines.variantId': variantId },
+    { $set: { 'lines.$.quantity': input.quantity, expiresAt: expiry() } },
+  );
+  if (result.matchedCount === 0) throw notFound('Cart item');
+  return reload(cart._id);
+}
+
+/** Removes a line. Removing one that is not there changes nothing. */
+export async function removeCartItem(
+  token: unknown,
+  rawVariantId: unknown,
+  meta: CartMeta,
+): Promise<CartRecord> {
+  const variantId = new Types.ObjectId(parseInput(zObjectId, rawVariantId));
+  await cartLimits.writesByIp.hit(ipOf(meta));
+  return pullLine(await requireCart(token), variantId);
+}
+
+async function pullLine(cart: CartRecord, variantId: Types.ObjectId): Promise<CartRecord> {
+  await CartModel.updateOne(
+    { _id: cart._id },
+    { $pull: { lines: { variantId } }, $set: { expiresAt: expiry() } },
+  );
+  return reload(cart._id);
+}
+
+// --- delivery choice --------------------------------------------------------------------------
+
+const DeliveryChoiceInput = z
+  .object({ method: z.enum(DeliveryMethod), zoneId: zObjectId.nullish() })
+  .strict();
+
+/** Chooses delivery to a zone, or pickup. Refused if that option is not available now. */
+export async function setCartDelivery(
+  token: unknown,
+  rawInput: unknown,
+  meta: CartMeta,
+): Promise<CartRecord> {
+  const input = parseInput(DeliveryChoiceInput, rawInput);
+  await cartLimits.writesByIp.hit(ipOf(meta));
+  const cart = await requireCart(token);
+  // Checks the zone (active) or pickup (switched on), and the zoneId rules, the way checkout will.
+  await quoteDelivery({ method: input.method, zoneId: input.zoneId ?? null, subtotal: 0 });
+  await CartModel.updateOne(
+    { _id: cart._id },
+    {
+      $set: {
+        delivery: {
+          method: input.method,
+          zoneId: input.zoneId ? new Types.ObjectId(input.zoneId) : null,
+        },
+        expiresAt: expiry(),
+      },
+    },
+  );
+  return reload(cart._id);
+}
+
+// --- quote ------------------------------------------------------------------------------------
+
+export interface CartIssue {
+  code: CartIssueCode;
+  /** The line it is about; null for the whole cart (delivery). */
+  variantId: Types.ObjectId | null;
+  seenUnitPrice: number | null;
+  unitPrice: number | null;
+  /** Only for NOT_ENOUGH_STOCK: how many can be bought. */
+  quantityLeft: number | null;
+}
+
+export interface CartQuoteLine {
+  line: CartLineRecord;
+  /** Null when the variant no longer exists. */
+  view: SaleView | null;
+  /** Today's price; null when the item is not for sale. */
+  unitPrice: number | null;
+  lineTotal: number;
+  issues: CartIssue[];
+}
+
+export interface CartQuote {
+  cart: CartRecord;
+  lines: CartQuoteLine[];
+  itemCount: number;
+  /** Lines that are for sale, at today's prices. */
+  subtotal: number;
+  delivery: DeliveryQuote | null;
+  total: number;
+  paymentMethods: PaymentMethod[];
+  issues: CartIssue[];
+  /** Has items, a delivery choice and no issues. */
+  readyForCheckout: boolean;
+}
+
+const issue = (
+  code: CartIssueCode,
+  variantId: Types.ObjectId | null,
+  extra: Partial<CartIssue> = {},
+): CartIssue => ({
+  code,
+  variantId,
+  seenUnitPrice: null,
+  unitPrice: null,
+  quantityLeft: null,
+  ...extra,
+});
+
+function quoteLine(line: CartLineRecord, view: SaleView | undefined): CartQuoteLine {
+  if (!view?.sellable) {
+    return {
+      line,
+      view: view ?? null,
+      unitPrice: null,
+      lineTotal: 0,
+      issues: [issue(CartIssueCode.UNAVAILABLE, line.variantId)],
+    };
+  }
+  const unitPrice = variantPrice(view.variant, view.product);
+  const issues: CartIssue[] = [];
+  if (unitPrice !== line.seenUnitPrice) {
+    issues.push(
+      issue(CartIssueCode.PRICE_CHANGED, line.variantId, {
+        seenUnitPrice: line.seenUnitPrice,
+        unitPrice,
+      }),
+    );
+  }
+  const left = availableOf(view.variant);
+  if (left <= 0) issues.push(issue(CartIssueCode.OUT_OF_STOCK, line.variantId));
+  else if (line.quantity > left) {
+    issues.push(issue(CartIssueCode.NOT_ENOUGH_STOCK, line.variantId, { quantityLeft: left }));
+  }
+  return { line, view, unitPrice, lineTotal: unitPrice * line.quantity, issues };
+}
+
+/**
+ * Everything worked out again from today's data (rule 2): prices, stock, delivery and payment
+ * methods, with every change since the buyer added an item. Reserves nothing. Checkout (Feature 10)
+ * quotes the same way inside its transaction (pass `session`) and refuses a cart with issues.
+ */
+export async function quoteCartRecord(
+  cart: CartRecord,
+  session?: ClientSession,
+): Promise<CartQuote> {
+  const views = await loadSaleViews(
+    cart.lines.map((l) => l.variantId),
+    session,
+  );
+  const lines = cart.lines.map((l) => quoteLine(l, views.get(l.variantId.toHexString())));
+  const subtotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);
+  const issues = lines.flatMap((l) => l.issues);
+
+  let delivery: DeliveryQuote | null = null;
+  if (cart.delivery) {
+    try {
+      delivery = await quoteDelivery(
+        { method: cart.delivery.method, zoneId: cart.delivery.zoneId, subtotal },
+        session,
+      );
+    } catch (err) {
+      const code = err instanceof AppError ? err.code : null;
+      if (code !== ErrorCode.DELIVERY_ZONE_UNAVAILABLE && code !== ErrorCode.PICKUP_UNAVAILABLE)
+        throw err;
+      issues.push(issue(CartIssueCode.DELIVERY_UNAVAILABLE, null));
+    }
+  }
+
+  const paymentMethods: PaymentMethod[] = [];
+  if (lines.length > 0) {
+    paymentMethods.push(PaymentMethod.ONLINE);
+    if (delivery?.payOnDeliveryAllowed) paymentMethods.push(PaymentMethod.PAY_ON_DELIVERY);
+  }
+  return {
+    cart,
+    lines,
+    itemCount: cart.lines.reduce((sum, l) => sum + l.quantity, 0),
+    subtotal,
+    delivery,
+    total: subtotal + (delivery?.fee ?? 0),
+    paymentMethods,
+    issues,
+    readyForCheckout: lines.length > 0 && delivery !== null && issues.length === 0,
+  };
+}
+
+export async function quoteCart(token: unknown): Promise<CartQuote> {
+  return quoteCartRecord(await requireCart(token));
+}
+
+/**
+ * The buyer has seen the new prices: they become the prices the cart was quoted at, so the price
+ * changes stop being issues. Stock and availability issues stay until the buyer fixes them.
+ */
+export async function acceptCartChanges(token: unknown, meta: CartMeta): Promise<CartRecord> {
+  await cartLimits.writesByIp.hit(ipOf(meta));
+  let cart = await requireCart(token);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const views = await loadSaleViews(cart.lines.map((l) => l.variantId));
+    const lines = cart.lines.map((l) => {
+      const view = views.get(l.variantId.toHexString());
+      return view?.sellable ? { ...l, seenUnitPrice: variantPrice(view.variant, view.product) } : l;
+    });
+    // Only if the lines did not change meanwhile (an item added in another tab is not accepted blind).
+    const result = await CartModel.updateOne(
+      { _id: cart._id, lines: cart.lines },
+      { $set: { lines, expiresAt: expiry() } },
+    );
+    if (result.matchedCount === 1) return reload(cart._id);
+    cart = await reload(cart._id);
+  }
+  throw new AppError(ErrorCode.TOO_MANY_REQUESTS, TOO_MANY);
+}

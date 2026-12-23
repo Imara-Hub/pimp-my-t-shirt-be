@@ -50,6 +50,25 @@ type DeliveryOptions {
   freeDeliveryMinAmount: Int
 }
 
+"The server's delivery price for a subtotal. Fees are never taken from the client."
+type DeliveryQuote {
+  method: DeliveryMethod!
+  "Null for pickup."
+  zoneId: ID
+  zone: DeliveryZone
+  "What the buyer pays for delivery (0 for pickup or free delivery)."
+  fee: Int!
+  "The zone's normal fee, to show what free delivery saved."
+  standardFee: Int!
+  freeDeliveryApplied: Boolean!
+  "Null for pickup."
+  estimatedDays: EstimatedDays
+  "Pay on delivery (or at pickup) may be chosen."
+  payOnDeliveryAllowed: Boolean!
+  "Why not, when it may not."
+  payOnDeliveryBlock: PayOnDeliveryBlock
+}
+
 "Leave estimatedDays.max equal to min for a single day."
 input EstimatedDaysInput {
   min: Int!

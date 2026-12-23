@@ -19,6 +19,9 @@ export const deliveryResolvers: Resolvers = {
     }),
     freeDeliveryMinAmount: ({ settings }) => settings.freeDeliveryMinAmount,
   },
+  DeliveryQuote: {
+    zoneId: (q) => q.zone?._id.toHexString() ?? null,
+  },
   DeliveryZone: {
     id: (z) => z._id.toString(),
     payOnDeliveryAvailable: async (z, _args, ctx) =>

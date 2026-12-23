@@ -3,6 +3,7 @@ import { auditResolvers } from './audit/resolvers.js';
 import { authResolvers } from './auth/resolvers.js';
 import { catalogueResolvers } from './catalogue/resolvers.js';
 import { customersDevResolvers } from './customers/dev.resolvers.js';
+import { cartResolvers } from './cart/resolvers.js';
 import { customersResolvers } from './customers/resolvers.js';
 import { deliveryDevResolvers } from './delivery/dev.resolvers.js';
 import { deliveryResolvers } from './delivery/resolvers.js';
@@ -22,6 +23,7 @@ export const moduleResolvers: Resolvers[] = [
   stockResolvers,
   customersResolvers,
   deliveryResolvers,
+  cartResolvers,
 ];
 
 /**

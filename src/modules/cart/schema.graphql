@@ -1,0 +1,105 @@
+enum PaymentMethod {
+  "Mobile money now."
+  ONLINE
+  "Cash or mobile money at delivery or pickup, after SMS confirmation."
+  PAY_ON_DELIVERY
+}
+
+enum CartIssueCode {
+  "The price changed since the item was added: see seenUnitPrice and unitPrice."
+  PRICE_CHANGED
+  OUT_OF_STOCK
+  "Fewer left than asked for: see quantityLeft."
+  NOT_ENOUGH_STOCK
+  "No longer for sale."
+  UNAVAILABLE
+  "The chosen delivery zone, or pickup, is no longer available."
+  DELIVERY_UNAVAILABLE
+}
+
+"Something the buyer must see or fix before checkout."
+type CartIssue {
+  code: CartIssueCode!
+  "The item it is about; null for the whole cart."
+  variantId: ID
+  seenUnitPrice: Int
+  unitPrice: Int
+  "Only for NOT_ENOUGH_STOCK."
+  quantityLeft: Int
+}
+
+type CartLine {
+  variantId: ID!
+  quantity: Int!
+  sku: String
+  size: ShirtSize
+  productName: LocalizedText
+  "Null when the item is no longer for sale."
+  productSlug: String
+  colourName: LocalizedText
+  colourHex: String
+  thumbnailUrl: String
+  "Today's price (TZS); null when the item is no longer for sale."
+  unitPrice: Int
+  "The price the buyer saw when adding it, or last accepted."
+  seenUnitPrice: Int!
+  lineTotal: Int!
+  issues: [CartIssue!]!
+}
+
+"The cart worked out again from today's prices, stock and delivery. Holds no stock."
+type CartQuote {
+  lines: [CartLine!]!
+  itemCount: Int!
+  "Items for sale, at today's prices (TZS)."
+  subtotal: Int!
+  "Null until a delivery option is chosen, or when it is no longer available."
+  delivery: DeliveryQuote
+  total: Int!
+  "Empty when the cart is empty."
+  paymentMethods: [PaymentMethod!]!
+  issues: [CartIssue!]!
+  "Has items, a delivery option and no issues."
+  readyForCheckout: Boolean!
+  expiresAt: DateTime!
+}
+
+type NewCart {
+  "Keep it: it is the only way back into this cart, and it is shown only once."
+  token: String!
+  quote: CartQuote!
+}
+
+input CartItemInput {
+  variantId: ID!
+  "1 to 20."
+  quantity: Int!
+}
+
+input CartItemQuantityInput {
+  variantId: ID!
+  "0 removes the item."
+  quantity: Int!
+}
+
+input CartDeliveryInput {
+  method: DeliveryMethod!
+  "Required for DELIVERY; leave out for PICKUP."
+  zoneId: ID
+}
+
+extend type Query {
+  "The cart this token opens. A wrong or expired token gives NOT_FOUND."
+  quoteCart(token: String!): CartQuote! @public
+}
+
+extend type Mutation {
+  createCart: NewCart! @public
+  "Adds to the quantity if the item is already in the cart."
+  addCartItem(token: String!, input: CartItemInput!): CartQuote! @public
+  setCartItemQuantity(token: String!, input: CartItemQuantityInput!): CartQuote! @public
+  removeCartItem(token: String!, variantId: ID!): CartQuote! @public
+  setCartDelivery(token: String!, input: CartDeliveryInput!): CartQuote! @public
+  "The buyer has seen the new prices: price changes stop being issues."
+  acceptCartChanges(token: String!): CartQuote! @public
+}

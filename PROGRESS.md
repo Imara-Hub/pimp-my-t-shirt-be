@@ -2,7 +2,7 @@
 
 Updated after each feature is **confirmed** by the user. See `pimp-my-tshirt-shop-backend-prompt.md` section 7 for the full feature list.
 
-**Next:** Feature 9: Cart
+**Next:** Feature 10: Checkout and orders
 
 ## Finished features
 
@@ -16,6 +16,7 @@ Updated after each feature is **confirmed** by the user. See `pimp-my-tshirt-sho
 | 6   | Online stock                            | 2026-12-23   | No new env variables. New setting `lowStockThreshold` (default 3) with an optional per-variant override. Storefront shows only `inStock` / `fewLeft`, never numbers; staff (all roles) see onHand, reserved, available. Receive, adjust and write-off: OWNER and MANAGER, audited, OTHER needs a note. Stock movements are insert-only (shared `makeInsertOnly` with the audit log). Reservations have no API: `reserveStock`, `confirmReservation`, `commitReservation`, `releaseReservation` take the caller's session. A HELD reservation past its expiry can still be confirmed until the job releases it. Expiry job `release-expired-holds` runs every minute, safe on several servers. Fixed in review: settings saved before a field existed broke updates. SeaweedFS Newman run skipped (Docker was not running; this feature does not touch storage).                |
 | 7   | Customer records and phone confirmation | 2026-12-23   | Env added: `OTP_SECRET` (required, 32+ chars), `SMS_DRIVER` (only `console`, refused in production). Phones normalised to E.164 (`src/lib/phone.ts`); customer phones must be Tanzanian mobiles; shop contact phones accept local forms (Feature 3 follow-up closed). Codes: 6 digits, HMAC only, 5 min, 5 wrong tries then LOCKED, 3 resends 60 s apart, 5 codes per phone per hour. `checkPhoneCode` must run outside any transaction (a rollback would undo the attempt count). Customers: one per phone, created by `recordCustomerFromOrder` inside the order transaction; OWNER, MANAGER, ORDER_STAFF read them. Dev-only operations in `dev.graphql` (never loaded in production) stand in for checkout in Postman. Fixed in review: a failed resend SMS used up a resend and the wait.                                                                                 |
 | 8   | Delivery                                | 2026-12-23   | No new env variables. New settings `pickupEnabled` (default on) and `freeDeliveryMinAmount` (default off; one amount for the whole shop). Zones: name, optional areas description, fee, estimated days (min-max), active and pay-on-delivery switches, sort order; never deleted; OWNER and MANAGER manage (audited), ORDER_STAFF reads. `quoteDelivery({ method, zoneId, subtotal }, session?)` is the only source of delivery prices; pay on delivery checks shop switch, zone switch and subtotal + fee against the maximum. `devQuoteDelivery` (dev only) for Postman. `PickupOption.enabled` (not `available`: the stock-field guard forbids that name on public types). From this feature on: one branch per feature and a pull request into `develop`.                                                                                                                  |
+| 9   | Cart                                    | 2026-12-23   | No new env variables. Guest cart: 32-byte token, only its sha256 stored (shared `src/lib/secret-token.ts`), NOT_FOUND for any wrong or expired token, deleted 30 days after the last change (TTL). At most 20 of one item, 50 lines; only sellable items (`loadSaleViews` in catalogue: active variant, published product, active category). NOT_ENOUGH_STOCK gives the number left (the only stock number a buyer sees). `quoteCartRecord(cart, session?)` re-prices everything, uses `quoteDelivery`, lists payment methods and issues; `acceptCartChanges` takes new prices; `readyForCheckout`. Public `DeliveryQuote` type replaces the dev one. Per-IP limits per 10 min: 120 creates, 1 200 changes (generous for shared carrier IPs; revisit with `trust proxy` in Feature 18). Fixed in review: limits were too tight for a TikTok live.                              |
 
 ## Build order
 
@@ -27,7 +28,7 @@ Updated after each feature is **confirmed** by the user. See `pimp-my-tshirt-sho
 - [x] 6. Online stock
 - [x] 7. Customer records and phone confirmation
 - [x] 8. Delivery
-- [ ] 9. Cart
+- [x] 9. Cart
 - [ ] 10. Checkout and orders
 - [ ] 11. Online payments
 - [ ] 12. Order processing
@@ -44,7 +45,8 @@ Updated after each feature is **confirmed** by the user. See `pimp-my-tshirt-sho
 - Real SMS gateway: ask which account, read its official docs, write the adapter (console SMS is refused in production, so this blocks launch).
 - Feature 10: pay-on-delivery flow uses `createPhoneConfirmation` (in the order transaction), `sendPhoneCode` (after commit), `checkPhoneCode` (outside a transaction), then `requireConfirmed` in the confirming transaction; add per-IP rate limits to the public code requests; add the order history field to `Customer`; remove or keep the `dev*` stand-ins.
 - Feature 9 and 10: call `quoteDelivery` with the server-side subtotal (inside the order transaction for `placeOrder`); snapshot fee, zone name and estimate on the order; Feature 14 adds the live session's pay-on-delivery switch on top of the quote.
-- GitHub: log in `gh`, make `develop` the default branch, open the Feature 8 pull request.
+- GitHub: log in `gh`, make `develop` the default branch, open the Feature 9 pull request (Feature 8 was merged by the user as PR #1).
+- Feature 10: `placeOrder` takes the cart token, calls `quoteCartRecord` inside its transaction and refuses a cart that is not `readyForCheckout`; payment method must be in `paymentMethods`; empty the cart after the order.
 - Upgrade to TypeScript 7 once typescript-eslint supports it.
 - Feature 10: call `reserveStock` inside `placeOrder`'s transaction; the expiry job must mark the order `EXPIRED` in the same transaction (marked in `releaseExpiredHolds`); live quantity (Feature 14) is counted in that same transaction.
 - Feature 12: commit plain-shirt reservations at SHIPPED / PICKED_UP; release on cancel; returned shirts go back through `receiveStock` (reason RETURNED) once staff mark them sellable.
