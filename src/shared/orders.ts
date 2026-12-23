@@ -1,0 +1,64 @@
+import type { TransitionTable } from '../lib/state-machine.js';
+
+export const OrderStatus = {
+  PENDING: 'PENDING',
+  CONFIRMED: 'CONFIRMED',
+  PACKED: 'PACKED',
+  SHIPPED: 'SHIPPED',
+  DELIVERED: 'DELIVERED',
+  READY_FOR_PICKUP: 'READY_FOR_PICKUP',
+  PICKED_UP: 'PICKED_UP',
+  EXPIRED: 'EXPIRED',
+  CANCELLED: 'CANCELLED',
+  DELIVERY_FAILED: 'DELIVERY_FAILED',
+  RETURNED: 'RETURNED',
+} as const;
+export type OrderStatus = (typeof OrderStatus)[keyof typeof OrderStatus];
+
+/** Spec section 6. Rule 9: every change goes through this table; anything not listed is refused. */
+export const ORDER_TRANSITIONS: TransitionTable<OrderStatus> = {
+  PENDING: ['CONFIRMED', 'EXPIRED', 'CANCELLED'],
+  CONFIRMED: ['PACKED', 'CANCELLED'],
+  PACKED: ['SHIPPED', 'READY_FOR_PICKUP', 'CANCELLED'],
+  SHIPPED: ['DELIVERED', 'DELIVERY_FAILED'],
+  READY_FOR_PICKUP: ['PICKED_UP', 'CANCELLED'],
+  DELIVERY_FAILED: ['SHIPPED', 'RETURNED'],
+  // The only way out of EXPIRED: a valid payment that arrives late and gets its stock back (Feature 11).
+  EXPIRED: ['CONFIRMED'],
+  DELIVERED: [],
+  PICKED_UP: [],
+  CANCELLED: [],
+  RETURNED: [],
+};
+
+/** Separate from the order status (spec section 6). */
+export const PaymentStatus = {
+  UNPAID: 'UNPAID',
+  PENDING: 'PENDING',
+  PARTIALLY_PAID: 'PARTIALLY_PAID',
+  PAID: 'PAID',
+  REFUND_DUE: 'REFUND_DUE',
+  REFUNDED: 'REFUNDED',
+} as const;
+export type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
+
+export const OrderChannel = {
+  WEB: 'WEB',
+  /** Set from the live session (Feature 14), never by the client. */
+  TIKTOK_LIVE: 'TIKTOK_LIVE',
+} as const;
+export type OrderChannel = (typeof OrderChannel)[keyof typeof OrderChannel];
+
+/** Staff order numbers: W-000001. */
+export const ORDER_NUMBER_PREFIX = 'W';
+export const ORDER_SEQUENCE = 'order';
+/** Public codes: 8 readable characters, shown as XXXX-XXXX. */
+export const PUBLIC_CODE_LENGTH = 8;
+/** Reservation reference for an order: `order:<id>`. */
+export const ORDER_REFERENCE_PREFIX = 'order:';
+
+/** Per-IP limits, per 10 minutes (generous: buyers share carrier IPs during a live). */
+export const ORDER_LIMIT_WINDOW_SECONDS = 10 * 60;
+export const CHECKOUTS_PER_IP = 60;
+export const ORDER_CODE_REQUESTS_PER_IP = 60;
+export const TRACKING_REQUESTS_PER_IP = 60;

@@ -273,6 +273,37 @@ const OPERATIONS: Operation[] = [
     roles: [],
     source: 'mutation { acceptCartChanges(token: "x") { total } }',
   },
+  {
+    field: 'Query.trackOrder',
+    roles: [],
+    source: '{ trackOrder(publicCode: "AAAAAAAA", phone: "0712345678") { status } }',
+  },
+  {
+    field: 'Query.order',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `{ order(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Query.orderByNumber',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: '{ orderByNumber(number: "W-999999") { id } }',
+  },
+  {
+    field: 'Mutation.placeOrder',
+    roles: [],
+    source:
+      'mutation { placeOrder(input: { cartToken: "x", clientRequestId: "x", paymentMethod: ONLINE, customer: { name: "x", phone: "x" }, expectedTotal: 0 }) { created } }',
+  },
+  {
+    field: 'Mutation.confirmOrderPhone',
+    roles: [],
+    source: 'mutation { confirmOrderPhone(publicCode: "x", code: "x") { status } }',
+  },
+  {
+    field: 'Mutation.resendOrderCode',
+    roles: [],
+    source: 'mutation { resendOrderCode(publicCode: "x") { status } }',
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',

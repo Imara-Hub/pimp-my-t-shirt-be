@@ -225,6 +225,29 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
 - **Limits per IP** (per 10 minutes): 120 new carts and 1 200 changes, generous because buyers on one
   mobile carrier share IPs.
 
+### Checkout and orders
+
+- **`placeOrder`** (`src/modules/orders/`) runs in one transaction: re-quote the cart
+  (`quoteCartRecord`), refuse it unless `readyForCheckout`, the payment method is offered and the total
+  is the buyer's `expectedTotal` (`PRICE_CHANGED`), reserve the stock (HELD for the hold time), record
+  the customer, start the phone confirmation (pay on delivery), create the order with snapshots (names,
+  colour, size, SKU, unit price and cost, delivery fee, zone and address; discount 0 until Feature 16) and
+  delete the cart. Any failure rolls everything back. The SMS goes out after the commit.
+- **`clientRequestId`**: unique; a repeat (even at the same moment) returns the first order, but only for
+  the cart that made it (`REQUEST_ID_REUSED` otherwise).
+- **Numbers**: `W-000001` for staff (atomic counter in the transaction), and a public code of 8 readable
+  characters (`XXXX-XXXX`) for the buyer.
+- **Status**: one state machine (`ORDER_TRANSITIONS` in `src/shared/orders.ts`, spec section 6) via
+  `moveOrder`, the generic helpers in `src/lib/state-machine.ts`. Here: PENDING to CONFIRMED (phone code)
+  and PENDING to EXPIRED (the hold-expiry job, in the same transaction as releasing the stock).
+- **Pay on delivery**: `confirmOrderPhone(publicCode, code)` checks the code outside any transaction, then
+  confirms the order and its reservation; `resendOrderCode`. Payment stays `UNPAID`.
+- **Pay online**: the order stays PENDING until Feature 11 confirms payment, and expires with its hold.
+- **Tracking**: public `trackOrder(publicCode, phone)`; both must match, otherwise `NOT_FOUND`.
+- **Staff**: `order(id)`, `orderByNumber(number)` and `Customer.orders` for OWNER, MANAGER and ORDER_STAFF;
+  `unitCost` for OWNER and MANAGER only.
+- **Limits per IP** (per 10 minutes): 60 checkouts, 60 code requests, 60 tracking requests.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

@@ -10,6 +10,7 @@ import {
   type Connection,
   type KeysetSort,
 } from '../../lib/pagination.js';
+import { statusesLeadingTo, transitionError } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { ProductStatus } from '../../shared/catalogue.js';
@@ -391,10 +392,7 @@ export async function reserveStock(
 }
 
 /** Statuses that may move to `to` (rule 9). */
-const fromStatuses = (to: ReservationStatus) =>
-  (Object.keys(RESERVATION_TRANSITIONS) as ReservationStatus[]).filter((s) =>
-    RESERVATION_TRANSITIONS[s].includes(to),
-  );
+const fromStatuses = (to: ReservationStatus) => statusesLeadingTo(RESERVATION_TRANSITIONS, to);
 
 /** One atomic status change; refused with INVALID_STATUS_TRANSITION if it is not allowed. */
 async function moveReservation(
@@ -414,11 +412,7 @@ async function moveReservation(
     Pick<ReservationRecord, 'status'>
   >();
   if (!current) throw notFound('Reservation');
-  throw new AppError(
-    ErrorCode.INVALID_STATUS_TRANSITION,
-    `A ${current.status} reservation cannot become ${to}`,
-    { from: current.status, to },
-  );
+  throw transitionError('reservation', current.status, to);
 }
 
 /** Applies `update` to every line's variant; the condition always holds unless data was edited by hand. */
@@ -525,6 +519,20 @@ export async function releaseReservation(
 }
 
 /**
+ * Called inside the transaction that releases an expired hold, so whatever the hold belonged to
+ * (an order) expires together with it, or not at all. Registered by the owning module (orders), so
+ * stock does not depend on it.
+ */
+export type HoldExpiredHandler = (
+  reservation: ReservationRecord,
+  session: ClientSession,
+) => Promise<void>;
+const holdExpiredHandlers: HoldExpiredHandler[] = [];
+export function onHoldExpired(handler: HoldExpiredHandler): void {
+  if (!holdExpiredHandlers.includes(handler)) holdExpiredHandlers.push(handler);
+}
+
+/**
  * Expiry job: releases HELD reservations past their expiry. Safe when several servers run it at
  * once: each reservation is claimed with one atomic HELD-to-RELEASED change in the same
  * transaction as giving its stock back, so only one run can release it. Returns the counts.
@@ -560,7 +568,7 @@ export async function releaseExpiredHolds(
           ReleaseReason.EXPIRED,
           session,
         );
-        // Feature 10 marks the reservation's order EXPIRED here, in the same transaction.
+        for (const handler of holdExpiredHandlers) await handler(claimed, session);
         return true;
       });
       if (done) released++;

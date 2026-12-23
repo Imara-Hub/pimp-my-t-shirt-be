@@ -1,10 +1,9 @@
 import type { Resolvers } from '../../graphql/generated/resolvers-types.js';
-import type { GraphQLContext } from '../../graphql/context.js';
+import { requestMeta as meta } from '../../graphql/context.js';
 import { publicUrlOf } from '../uploads/service.js';
 import type { CartRecord } from './model.js';
 import * as cart from './service.js';
 
-const meta = (ctx: GraphQLContext) => ({ ip: ctx.http.ip });
 const quoted = async (record: Promise<CartRecord>) => cart.quoteCartRecord(await record);
 
 export const cartResolvers: Resolvers = {

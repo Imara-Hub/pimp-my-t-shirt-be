@@ -1,5 +1,6 @@
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
+import type { RequestMeta } from '../../graphql/context.js';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { newSecretToken, sha256Hex } from '../../lib/secret-token.js';
@@ -24,9 +25,7 @@ import { availableOf } from '../stock/service.js';
 import { CartModel, type CartLineRecord, type CartRecord } from './model.js';
 
 /** Who is calling, for the per-IP limits. */
-export interface CartMeta {
-  ip: string | null;
-}
+export type CartMeta = RequestMeta;
 
 const TOO_MANY = 'Too many cart changes. Try again later.';
 export const cartLimits = {
@@ -51,13 +50,17 @@ const ipOf = (meta: CartMeta) => ipKey(meta.ip);
 
 const cartNotFound = () => notFound('Cart');
 
-/** The cart this token opens. A wrong, expired or malformed token gives NOT_FOUND, never more. */
-async function requireCart(token: unknown): Promise<CartRecord> {
+/**
+ * The cart this token opens. A wrong, expired or malformed token gives NOT_FOUND, never more.
+ * Checkout passes its transaction's `session`.
+ */
+export async function requireCart(token: unknown, session?: ClientSession): Promise<CartRecord> {
   if (typeof token !== 'string' || token.length < 20 || token.length > 100) throw cartNotFound();
-  const cart = await CartModel.findOne({
-    tokenHash: sha256Hex(token),
-    expiresAt: { $gt: new Date() },
-  }).lean<CartRecord>();
+  const cart = await CartModel.findOne(
+    { tokenHash: sha256Hex(token), expiresAt: { $gt: new Date() } },
+    null,
+    session ? { session } : {},
+  ).lean<CartRecord>();
   if (!cart) throw cartNotFound();
   return cart;
 }
