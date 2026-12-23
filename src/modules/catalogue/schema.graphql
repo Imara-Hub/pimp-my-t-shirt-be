@@ -58,6 +58,8 @@ type Category {
 }
 
 type ProductPhoto {
+  "The photo's upload: send it again in setColourPhotos to keep, reorder or remove photos."
+  uploadId: ID! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
   "WebP, up to 1600 px."
   url: String!
   "WebP, up to 400 px."
@@ -146,6 +148,8 @@ input ProductFilter {
 "A variant as staff see it."
 type CatalogueVariant {
   id: ID!
+  "The product it belongs to (e.g. to name and open it from the low-stock list)."
+  product: CatalogueProduct!
   sku: String!
   size: ShirtSize!
   colourId: ID!

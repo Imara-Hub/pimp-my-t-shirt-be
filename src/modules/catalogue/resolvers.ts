@@ -78,6 +78,7 @@ export const catalogueResolvers: Resolvers = {
     id: (c) => c._id.toString(),
   },
   ProductPhoto: {
+    uploadId: (p) => p.uploadId.toString(),
     url: (p) => publicUrlOf(p.key)!,
     thumbnailUrl: (p) => publicUrlOf(p.thumbnailKey)!,
   },
@@ -113,6 +114,7 @@ export const catalogueResolvers: Resolvers = {
   },
   CatalogueVariant: {
     ...variantBase,
+    product: ({ product }) => product,
     active: ({ variant }) => variant.active,
     cost: ({ variant, product }) => variantCost(variant, product),
     priceOverride: ({ variant }) => variant.price,

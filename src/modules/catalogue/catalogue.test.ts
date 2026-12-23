@@ -729,6 +729,37 @@ describe('photos', () => {
     ).rejects.toMatchObject({ code: 'UPLOAD_NOT_USABLE' });
   });
 
+  it('staff see each photo upload id and can reorder or remove photos with it; the public cannot read it', async () => {
+    const a = await buildProduct();
+    const second = await readyPhoto();
+    const first = a.product.colours[0]!.photos[0]!.uploadId.toHexString();
+    await catalogue.setColourPhotos(actor, a.product._id, a.colourId, [first, second]);
+
+    const token = (await loginAs(app, manager.email)).accessToken;
+    const STAFF = `query S($id: ID!) { catalogueProduct(id: $id) { colours { photos { uploadId } } } }`;
+    const read = async () =>
+      (
+        await gql<{ catalogueProduct: { colours: { photos: { uploadId: string }[] }[] } }>(
+          app,
+          STAFF,
+          { id: a.product._id.toHexString() },
+          { token },
+        )
+      ).body.data!.catalogueProduct.colours[0]!.photos.map((p) => p.uploadId);
+    expect(await read()).toEqual([first, second]);
+
+    // Sent back reordered, then without the first: kept, reordered, removed.
+    await catalogue.setColourPhotos(actor, a.product._id, a.colourId, [second, first]);
+    expect(await read()).toEqual([second, first]);
+    await catalogue.setColourPhotos(actor, a.product._id, a.colourId, [second]);
+    expect(await read()).toEqual([second]);
+    expect((await UploadModel.findById(first).lean())!.attachedAt).toBeNull();
+
+    const PUBLIC = `query P($slug: String!) { product(slug: $slug) { colours { photos { uploadId } } } }`;
+    const res = await gql(app, PUBLIC, { slug: a.product.slug });
+    expect(errorCode(res)).toBe('UNAUTHENTICATED');
+  });
+
   it('at most 10 photos, no duplicates', async () => {
     const a = await buildProduct();
     const id = await readyPhoto();
