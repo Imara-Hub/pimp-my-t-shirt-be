@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import { pingDb } from '../config/db.js';
+import { isDraining } from './shutdown.js';
 
 export interface HealthReport {
   ok: boolean;
@@ -10,10 +11,15 @@ export interface HealthReport {
 
 export async function checkHealth(): Promise<HealthReport> {
   const dbUp = await pingDb();
-  return { ok: dbUp, dbUp, uptimeSeconds: Math.floor(process.uptime()), time: new Date() };
+  return {
+    ok: dbUp && !isDraining(),
+    dbUp,
+    uptimeSeconds: Math.floor(process.uptime()),
+    time: new Date(),
+  };
 }
 
-/** GET /health: 200 when the database answers, 503 otherwise. */
+/** GET /health: 200 when the database answers, 503 otherwise or while shutting down. */
 export const healthHandler: RequestHandler = async (_req, res) => {
   const report = await checkHealth();
   res

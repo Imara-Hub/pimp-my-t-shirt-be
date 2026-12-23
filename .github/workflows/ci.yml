@@ -1,0 +1,61 @@
+# CI (Feature 18): every push and pull request runs lint, typecheck, tests, the build, the Postman
+# collection and the Docker image build, from a clean clone. Nothing here uses real secrets: the
+# tests run on an in-memory MongoDB and the test env variables in vitest.config.ts.
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MONGOMS_DOWNLOAD_DIR: /home/runner/.cache/mongodb-binaries
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          # Its automatic Yarn cache would call the runner's Yarn 1 before corepack is set up;
+          # the cache step below caches Yarn 4 instead.
+          package-manager-cache: false
+      # Node 26 no longer ships corepack; it provides the Yarn version pinned in package.json.
+      - run: npm install --global corepack@latest && corepack enable
+      - name: Cache Yarn and the MongoDB test binary
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.yarn/berry/cache
+            /home/runner/.cache/mongodb-binaries
+          key: ${{ runner.os }}-deps-${{ hashFiles('yarn.lock') }}
+      - run: yarn install --immutable
+      - run: yarn format:check
+      - run: yarn lint
+      - run: yarn typecheck
+      - run: yarn test
+      - run: yarn build
+      - name: Postman collection (Newman, fresh in-memory database)
+        run: yarn test:api
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: pimp-my-t-shirt-be:ci

@@ -151,6 +151,14 @@ export const ErrorCode = {
   DISCOUNT_LIMIT_REACHED: 'DISCOUNT_LIMIT_REACHED',
   /** Another discount already has this code. */
   DISCOUNT_CODE_TAKEN: 'DISCOUNT_CODE_TAKEN',
+
+  // Feature 18: security
+  /** The query nests deeper than GRAPHQL_MAX_DEPTH (details: max). */
+  QUERY_TOO_DEEP: 'QUERY_TOO_DEEP',
+  /** The query asks for too much at once (details: max, cost). */
+  QUERY_TOO_COMPLEX: 'QUERY_TOO_COMPLEX',
+  /** A request with the refresh cookie came from an origin that is not allowed. */
+  CSRF_REJECTED: 'CSRF_REJECTED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
