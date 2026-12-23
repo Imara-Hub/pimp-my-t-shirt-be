@@ -121,6 +121,10 @@ export const ErrorCode = {
   LIVE_SOLD_OUT: 'LIVE_SOLD_OUT',
   /** This phone already bought the most allowed at the live price (details: productId, max, bought). */
   LIVE_BUYER_LIMIT: 'LIVE_BUYER_LIMIT',
+  /** The one-time owner sign-up was already used: log in instead. */
+  OWNER_EXISTS: 'OWNER_EXISTS',
+  /** The owner sign-up needs the server's SETUP_TOKEN and it was missing or wrong. */
+  SETUP_TOKEN_INVALID: 'SETUP_TOKEN_INVALID',
   /** Another session is already LIVE. */
   LIVE_ALREADY_RUNNING: 'LIVE_ALREADY_RUNNING',
   /** The session cannot start like this (details: why). */

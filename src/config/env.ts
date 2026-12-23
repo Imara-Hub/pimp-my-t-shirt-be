@@ -62,6 +62,12 @@ const EnvSchema = z
     // Online payments (Feature 11). Only the mock gateway exists until the real one is added.
     PAYMENT_DRIVER: z.enum(['mock']).default('mock'),
 
+    // One-time owner sign-up: when set, signUpOwner needs it. In production the sign-up is closed
+    // without it (yarn seed:owner still works).
+    SETUP_TOKEN: optionalString.pipe(
+      z.string().min(32, { message: 'must be at least 32 characters' }).optional(),
+    ),
+
     // Email (Feature 13). Only the console driver exists until the Resend adapter is added.
     EMAIL_DRIVER: z.enum(['console']).default('console'),
     /** Signs mock gateway webhooks. Development and tests only. */
@@ -142,4 +148,9 @@ let cached: Env | undefined;
 export function getEnv(): Env {
   cached ??= parseEnv(process.env);
   return cached;
+}
+
+/** Tests only: read process.env again on the next getEnv(). */
+export function resetEnvCache(): void {
+  cached = undefined;
 }

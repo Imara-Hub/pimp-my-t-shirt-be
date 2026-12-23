@@ -214,8 +214,178 @@
     },
     {
       "name": "02 Admin login",
-      "description": "Feature 2: admin login, sessions and staff management. Run the whole folder in order: each request saves the tokens and ids the next ones use.\n\nBefore the first run, set `ownerEmail` and `ownerPassword` in your environment to the OWNER created with `yarn seed:owner`.",
+      "description": "Feature 2: admin login, sessions and staff management. Run the whole folder in order: each request saves the tokens and ids the next ones use.\n\nBefore the first run, set `ownerName`, `ownerEmail` and `ownerPassword` in your environment. On a fresh database **Sign up OWNER** creates that owner (no seed script needed); afterwards **Login as OWNER** logs in with the same email and password.",
       "item": [
+        {
+          "name": "ownerSignUpOpen",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('a true or false answer', () => pm.expect(body.data.ownerSignUpOpen).to.be.a('boolean'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query OwnerSignUpOpen {\n  ownerSignUpOpen\n}\n",
+                "variables": ""
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nTrue only until the shop owner has signed up: the dashboard shows its sign-up page only then."
+          }
+        },
+        {
+          "name": "Sign up OWNER (one time)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('signed up, or the owner already exists', () => {",
+                  "  if (body.errors) pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('OWNER_EXISTS');",
+                  "  else {",
+                  "    pm.expect(body.data.signUpOwner.staff.role).to.eql('OWNER');",
+                  "    pm.environment.set('ownerToken', body.data.signUpOwner.accessToken);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SignUpOwner($input: SignUpOwnerInput!) {\n  signUpOwner(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": \"{{ownerName}}\",\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nThe shop owner's one-time sign-up, logged in at once like login: uses `{{ownerName}}`, `{{ownerEmail}}` and `{{ownerPassword}}` (10+ characters) and saves `{{ownerToken}}`. On a fresh database it creates the OWNER. Once an OWNER exists it always answers `OWNER_EXISTS`: then use **Login as OWNER** below (this request then passes too). In production the server also needs `setupToken` (its `SETUP_TOKEN`). Other staff are created by the owner with `createStaff`."
+          }
+        },
+        {
+          "name": "Failure: signUpOwner again",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh id per run, so the staff created below never clash with earlier runs.",
+                  "pm.environment.set('runId', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "const refreshCookie = () => {",
+                  "  const h = pm.response.headers.all().filter(x => x.key.toLowerCase() === 'set-cookie').map(x => x.value).find(v => v.startsWith('pmt_rt='));",
+                  "  return h ? { header: h, value: decodeURIComponent(h.split(';')[0].slice('pmt_rt='.length)) } : null;",
+                  "};",
+                  "",
+                  "pm.test('error code is OWNER_EXISTS', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('OWNER_EXISTS'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SignUpOwner($input: SignUpOwnerInput!) {\n  signUpOwner(input: $input) {\n    accessToken\n    accessTokenExpiresAt\n    staff { id email name role status mustChangePassword }\n  }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": \"Someone\",\n    \"email\": \"someone.{{runId}}@example.com\",\n    \"password\": \"Another-Pass-123\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nThe sign-up works once: now an OWNER exists. Expect `OWNER_EXISTS`."
+          }
+        },
         {
           "name": "Login as OWNER",
           "event": [
@@ -289,7 +459,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["graphql"]
             },
-            "description": "**Role:** public.\n\nLogs in with `{{ownerEmail}}` / `{{ownerPassword}}` (the OWNER created by `yarn seed:owner`). Saves `{{ownerToken}}` and `{{ownerId}}`. The refresh token comes only in the httpOnly `pmt_rt` cookie (SameSite=None, Secure, Path=/graphql), never in the body."
+            "description": "**Role:** public.\n\nLogs in with `{{ownerEmail}}` / `{{ownerPassword}}` (the OWNER from **Sign up OWNER**, or `yarn seed:owner`). Saves `{{ownerToken}}` and `{{ownerId}}`. The refresh token comes only in the httpOnly `pmt_rt` cookie (SameSite=None, Secure, Path=/graphql), never in the body."
           }
         },
         {

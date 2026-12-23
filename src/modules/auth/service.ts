@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ClientSession, QueryFilter, Types } from 'mongoose';
 import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
@@ -25,6 +25,7 @@ import {
   type StaffDoc,
   type StaffRecord,
 } from '../staff/model.js';
+import { signUpFirstOwner } from '../staff/seed.js';
 import { RefreshSessionModel, RevokeReason, type RefreshSessionDoc } from './model.js';
 import { hashRefreshToken, newRefreshToken, signAccessToken, verifyAccessToken } from './tokens.js';
 
@@ -35,6 +36,8 @@ export const loginLimits = {
   byEmail: new AttemptLimiter('login_email', 5, 15 * 60),
   byIp: new AttemptLimiter('login_ip', 20, 15 * 60),
   changePassword: new AttemptLimiter('change_password', 5, 15 * 60),
+  /** Owner sign-up attempts per IP in 15 minutes (a wrong setup token counts). */
+  ownerSignUp: new AttemptLimiter('owner_signup_ip', 10, 15 * 60),
 };
 
 export interface ClientMeta {
@@ -148,6 +151,41 @@ export async function login(rawInput: unknown, meta: ClientMeta): Promise<Issued
   await StaffModel.updateOne({ _id: staff._id }, { $set: { lastLoginAt } });
   logger.info({ staffId: staff._id.toString() }, 'staff logged in');
   return startSession({ ...toStaffRecord(staff), lastLoginAt }, meta);
+}
+
+const sameSecret = (given: string, expected: string): boolean => {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+/** The server's SETUP_TOKEN must match when set; production without one keeps the sign-up closed. */
+export function setupTokenAccepted(
+  env: { NODE_ENV: string; SETUP_TOKEN?: string | undefined },
+  given: string | null,
+): boolean {
+  if (env.SETUP_TOKEN) return sameSecret(given ?? '', env.SETUP_TOKEN);
+  return env.NODE_ENV !== 'production';
+}
+
+/**
+ * One-time owner sign-up, logged in at once like login. Needs SETUP_TOKEN when the server has one;
+ * in production it is closed without one. Refused for good once an OWNER exists (OWNER_EXISTS).
+ */
+export async function signUpOwner(rawInput: unknown, meta: ClientMeta): Promise<IssuedSession> {
+  const { setupToken, ...fields } = parseInput(
+    z.object({ setupToken: z.string().max(200).nullish() }).loose(),
+    rawInput,
+  );
+  await loginLimits.ownerSignUp.hit(meta.ip ?? 'unknown-ip');
+  if (!setupTokenAccepted(getEnv(), setupToken ?? null)) {
+    throw new AppError(ErrorCode.SETUP_TOKEN_INVALID, 'A valid setup token is needed');
+  }
+  const owner = await signUpFirstOwner(fields);
+  const lastLoginAt = new Date();
+  await StaffModel.updateOne({ _id: owner._id }, { $set: { lastLoginAt } });
+  logger.info({ staffId: owner._id.toString() }, 'shop owner signed up');
+  return startSession({ ...owner, lastLoginAt }, meta);
 }
 
 type RefreshOutcome =
