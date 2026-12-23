@@ -4,7 +4,12 @@ import { actorFrom } from '../../graphql/require-staff.js';
 import { publicUrlOf } from '../uploads/service.js';
 import type { CategoryRecord, ProductRecord, VariantRecord } from './model.js';
 import { shownCompareAt, variantCompareAt, variantCost, variantPrice } from './pricing.js';
+import { availableOf, isFewLeft, isLowStock } from '../stock/service.js';
 import * as catalogue from './service.js';
+
+/** The shop-wide low-stock threshold, read once per request. */
+const shopThreshold = async (ctx: GraphQLContext) =>
+  (await ctx.loaders.settings.load('shop')).lowStockThreshold;
 
 async function categoryOf(product: ProductRecord, ctx: GraphQLContext): Promise<CategoryRecord> {
   const category = await ctx.loaders.categoryById.load(product.categoryId.toString());
@@ -88,8 +93,16 @@ export const catalogueResolvers: Resolvers = {
       return p.colours.filter((c) => onSale.has(c._id.toString()));
     },
     variants: (p, _args, ctx) => variantsOf(p, ctx, { activeOnly: true }),
+    inStock: async (p, _args, ctx) =>
+      (await variantsOf(p, ctx, { activeOnly: true })).some(
+        ({ variant }) => availableOf(variant) > 0,
+      ),
   },
-  ProductVariant: variantBase,
+  ProductVariant: {
+    ...variantBase,
+    inStock: ({ variant }) => availableOf(variant) > 0,
+    fewLeft: async ({ variant }, _args, ctx) => isFewLeft(variant, await shopThreshold(ctx)),
+  },
   CatalogueProduct: {
     id: (p) => p._id.toString(),
     previousSlugs: async (p, _args, ctx) =>
@@ -105,6 +118,11 @@ export const catalogueResolvers: Resolvers = {
     priceOverride: ({ variant }) => variant.price,
     compareAtPriceOverride: ({ variant }) => variant.compareAtPrice,
     costOverride: ({ variant }) => variant.cost,
+    onHand: ({ variant }) => variant.onHand,
+    reserved: ({ variant }) => variant.reserved,
+    available: ({ variant }) => availableOf(variant),
+    lowStockThresholdOverride: ({ variant }) => variant.lowStockThreshold,
+    lowStock: async ({ variant }, _args, ctx) => isLowStock(variant, await shopThreshold(ctx)),
     createdAt: ({ variant }) => variant.createdAt,
     updatedAt: ({ variant }) => variant.updatedAt,
   },

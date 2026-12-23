@@ -1,6 +1,6 @@
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
-import { AppError } from '../../graphql/errors.js';
+import { AppError, notFound } from '../../graphql/errors.js';
 import { touchLock } from '../../lib/locks.js';
 import { logger } from '../../lib/logger.js';
 import { isDuplicateKeyError } from '../../lib/mongo-errors.js';
@@ -32,7 +32,7 @@ export interface StaffWithTemporaryPassword {
   temporaryPassword: string;
 }
 
-const notFound = () => new AppError(ErrorCode.NOT_FOUND, 'Staff member not found');
+const staffNotFound = () => notFound('Staff member');
 
 const logActor = (actor: Actor) => (actor.type === 'STAFF' ? actor.staffId : 'system');
 
@@ -144,12 +144,12 @@ async function updateStaffAudited(
   return withTransaction(async (session) => {
     if (change.guardOwners) await touchLock(OWNERS_LOCK, session);
     const before = await StaffModel.findById(id, null, { session }).lean<StaffRecord>();
-    if (!before) throw notFound();
+    if (!before) throw staffNotFound();
     const after = await StaffModel.findOneAndUpdate({ _id: id }, change.update, {
       session,
       returnDocument: 'after',
     }).lean<StaffRecord>();
-    if (!after) throw notFound();
+    if (!after) throw staffNotFound();
     if (change.guardOwners) await assertAnActiveOwnerRemains(session);
     if (change.revokeReason) await revokeAllSessions(id, change.revokeReason, session);
     await recordChange(
@@ -219,7 +219,7 @@ export async function resetStaffPassword(
       },
       { session, returnDocument: 'after' },
     ).lean<StaffRecord>();
-    if (!updated) throw notFound();
+    if (!updated) throw staffNotFound();
     await revokeAllSessions(staffId, RevokeReason.PASSWORD_RESET, session);
     // Always recorded, even if the password was already pending: no password data is stored.
     await recordAudit(

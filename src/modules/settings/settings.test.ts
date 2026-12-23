@@ -70,6 +70,20 @@ describe('defaults', () => {
 });
 
 describe('updateSettings', () => {
+  it('settings saved before a field existed get its default, also after an update', async () => {
+    // A shop whose settings were saved before Feature 6 added lowStockThreshold.
+    const { lowStockThreshold: _added, ...older } = DEFAULT_SETTINGS;
+    await ShopSettingsModel.collection.insertOne({ _id: 'shop' as never, ...older });
+    expect((await getSettings()).lowStockThreshold).toBe(3);
+
+    const owner = await insertStaff('OWNER');
+    const after = await updateSettings(actorOf(owner), { holdMinutes: 20 });
+    expect(after).toMatchObject({ holdMinutes: 20, lowStockThreshold: 3 });
+    const [entry] = await settingsEntries();
+    expect(entry!.before).toEqual({ holdMinutes: 10 });
+    expect(entry!.after).toEqual({ holdMinutes: 20 });
+  });
+
   it('saves the change and audits only the changed fields', async () => {
     const owner = await insertStaff('OWNER');
     const after = await updateSettings(

@@ -13,18 +13,18 @@ import type { LocalStorage } from '../../providers/storage/local.js';
 import type { StaffRecord } from '../staff/model.js';
 import { StaffModel } from '../staff/model.js';
 import { AuditEntryModel } from '../audit/model.js';
-import { UploadModel, UploadStatus } from '../uploads/model.js';
-import {
-  CategoryModel,
-  ProductModel,
-  VariantModel,
-  type CategoryRecord,
-  type ProductRecord,
-} from './model.js';
+import { UploadModel } from '../uploads/model.js';
+import { CategoryModel, ProductModel, VariantModel, type ProductRecord } from './model.js';
 import * as catalogue from './service.js';
 import { connectTestDb, disconnectTestDb } from '../../../test/helpers/db.js';
 import { errorCode, gql } from '../../../test/helpers/graphql.js';
 import { actorOf, insertStaff, loginAs } from '../../../test/helpers/auth.js';
+import {
+  buildProduct as buildProductWith,
+  newCategory,
+  readyPhoto,
+  text,
+} from '../../../test/helpers/catalogue.js';
 import { pathOf, removeTempStorage, useTempStorage } from '../../../test/helpers/storage.js';
 
 const app = createApp();
@@ -52,89 +52,9 @@ beforeEach(async () => {
 
 // --- helpers ----------------------------------------------------------------------------------
 
-const text = (en: string, sw = `${en} (sw)`) => ({ sw, en });
-
-async function category(name = 'T-shirts'): Promise<CategoryRecord> {
-  return catalogue.createCategory(actor, { name: text(name) });
-}
-
-/** A READY product photo upload (the upload flow itself is tested in the uploads module). */
-async function readyPhoto(): Promise<string> {
-  const _id = new Types.ObjectId();
-  await UploadModel.create({
-    _id,
-    purpose: 'PRODUCT_PHOTO',
-    status: UploadStatus.READY,
-    fileName: 'tee.png',
-    declaredType: 'image/png',
-    declaredSize: 100,
-    storageKey: `staging/${_id.toHexString()}`,
-    contentType: 'image/png',
-    size: 100,
-    width: 1600,
-    height: 1200,
-    variants: [
-      {
-        name: 'large',
-        key: `products/${_id.toHexString()}/large.webp`,
-        width: 1600,
-        height: 1200,
-        size: 50,
-      },
-      {
-        name: 'thumb',
-        key: `products/${_id.toHexString()}/thumb.webp`,
-        width: 400,
-        height: 300,
-        size: 10,
-      },
-    ],
-  });
-  return _id.toHexString();
-}
-
-interface Built {
-  product: ProductRecord;
-  colourId: string;
-}
-
-/** A product with one colour, a photo and the given sizes; published unless told otherwise. */
-async function buildProduct(
-  options: {
-    name?: string;
-    price?: number;
-    sizes?: ('S' | 'M' | 'L' | 'XL' | 'XXL' | 'XXXL')[];
-    family?: string;
-    categoryId?: string;
-    publish?: boolean;
-    description?: string;
-  } = {},
-): Promise<Built> {
-  const categoryId = options.categoryId ?? (await category(`Cat ${Math.random()}`))._id.toString();
-  let product = await catalogue.createProduct(actor, {
-    name: text(options.name ?? 'Classic Tee'),
-    categoryId,
-    price: options.price ?? 25_000,
-    cost: 9_000,
-    ...(options.description ? { description: text(options.description) } : {}),
-  });
-  product = await catalogue.addProductColour(actor, product._id, {
-    name: text('Black', 'Nyeusi'),
-    family: options.family ?? 'BLACK',
-    hex: '#111111',
-  });
-  const colourId = product.colours[0]!._id.toHexString();
-  product = await catalogue.setColourPhotos(actor, product._id, colourId, [await readyPhoto()]);
-  product = await catalogue.addVariants(
-    actor,
-    product._id,
-    (options.sizes ?? ['M', 'L']).map((size) => ({ colourId, size })),
-  );
-  if (options.publish !== false) {
-    product = await catalogue.setProductStatus(actor, product._id, 'PUBLISHED');
-  }
-  return { product, colourId };
-}
+const category = (name?: string) => newCategory(actor, name);
+const buildProduct = (options: Parameters<typeof buildProductWith>[1] = {}) =>
+  buildProductWith(actor, options);
 
 const PUBLIC_PRODUCT = `query P($slug: String!) {
   product(slug: $slug) {

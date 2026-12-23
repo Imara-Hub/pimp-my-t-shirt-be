@@ -200,6 +200,14 @@ export interface VariantRecord {
   compareAtPrice: number | null;
   cost: number | null;
   active: boolean;
+  /**
+   * Online stock (rule 4): `onHand` is on the shelf for online sales, `reserved` is held for orders;
+   * available = onHand - reserved. Changed only by the stock service (rule 5), never by catalogue edits.
+   */
+  onHand: number;
+  reserved: number;
+  /** "Low stock" at or below this many available; null uses the shop-wide setting. */
+  lowStockThreshold: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -214,10 +222,15 @@ const variantSchema = new Schema<VariantRecord>(
     compareAtPrice: { type: Number, default: null, min: 1 },
     cost: { type: Number, default: null, min: 0 },
     active: { type: Boolean, required: true, default: true },
+    onHand: { type: Number, required: true, default: 0, min: 0 },
+    reserved: { type: Number, required: true, default: 0, min: 0 },
+    lowStockThreshold: { type: Number, default: null, min: 0 },
   },
   { timestamps: true, versionKey: false },
 );
 variantSchema.index({ sku: 1 }, { unique: true });
+// Low-stock list and the storefront in-stock filter scan active variants.
+variantSchema.index({ active: 1, productId: 1 });
 variantSchema.index({ productId: 1, colourId: 1, size: 1 }, { unique: true });
 
 export const VariantModel = mongoose.model<VariantRecord>('Variant', variantSchema, 'variants');

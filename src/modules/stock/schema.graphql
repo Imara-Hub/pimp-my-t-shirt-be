@@ -1,0 +1,126 @@
+enum StockReceiveReason {
+  NEW_STOCK
+  RETURNED
+  OTHER
+}
+
+enum StockAdjustReason {
+  "A shelf count."
+  STOCK_COUNT
+  FOUND
+  CORRECTION
+  OTHER
+}
+
+enum StockWriteOffReason {
+  DAMAGED
+  LOST
+  STOLEN
+  SAMPLE
+  OTHER
+}
+
+enum StockMovementType {
+  RECEIVE
+  ADJUST
+  WRITE_OFF
+  "Held for an order (reserved goes up)."
+  RESERVE
+  "A hold given back, e.g. expired or cancelled (reserved goes down)."
+  RELEASE
+  "Left the shelf: shipped, picked up or printing started (on hand and reserved go down)."
+  COMMIT
+}
+
+"One change to a variant's stock. Never edited or deleted."
+type StockMovement {
+  id: ID!
+  at: DateTime!
+  type: StockMovementType!
+  variantId: ID!
+  productId: ID!
+  "The SKU when the change was made."
+  sku: String!
+  "Signed changes, and the numbers right after the change."
+  onHandChange: Int!
+  reservedChange: Int!
+  onHandAfter: Int!
+  reservedAfter: Int!
+  "The staff reason, or why a hold was released (e.g. EXPIRED)."
+  reason: String
+  note: String
+  reservationId: ID
+  "What the reservation is for, e.g. an order."
+  reference: String
+  actorType: AuditActorType!
+  "Null for automatic changes (reservations, the expiry job)."
+  actor: Staff
+}
+
+type StockMovementEdge {
+  cursor: String!
+  node: StockMovement!
+}
+
+type StockMovementConnection {
+  edges: [StockMovementEdge!]!
+  pageInfo: PageInfo!
+}
+
+type LowStockEdge {
+  cursor: String!
+  node: CatalogueVariant!
+}
+
+type LowStockConnection {
+  edges: [LowStockEdge!]!
+  pageInfo: PageInfo!
+}
+
+"Note is required when the reason is OTHER."
+input ReceiveStockInput {
+  variantId: ID!
+  "How many arrived (1 to 10 000)."
+  quantity: Int!
+  reason: StockReceiveReason!
+  note: String
+}
+
+"Note is required when the reason is OTHER."
+input AdjustStockInput {
+  variantId: ID!
+  "The number counted on the shelf. Cannot be less than what is reserved."
+  countedOnHand: Int!
+  reason: StockAdjustReason!
+  note: String
+}
+
+"Note is required when the reason is OTHER."
+input WriteOffStockInput {
+  variantId: ID!
+  "How many to remove (only from available stock)."
+  quantity: Int!
+  reason: StockWriteOffReason!
+  note: String
+}
+
+extend type Query {
+  "Newest first. Filter by variant or product, or leave both out for all."
+  stockMovements(
+    first: Int = 20
+    after: String
+    variantId: ID
+    productId: ID
+  ): StockMovementConnection! @staff(roles: [MANAGER])
+  "Active variants (products not archived) at or below their low-stock threshold, least available first."
+  lowStock(first: Int = 20, after: String): LowStockConnection! @staff(roles: [MANAGER])
+}
+
+extend type Mutation {
+  "Adds stock. Audited as stock.receive."
+  receiveStock(input: ReceiveStockInput!): CatalogueVariant! @staff(roles: [MANAGER])
+  "Sets on hand to the counted number; the difference is recorded. Audited as stock.adjust."
+  adjustStock(input: AdjustStockInput!): CatalogueVariant! @staff(roles: [MANAGER])
+  "Removes stock for good. Audited as stock.write_off."
+  writeOffStock(input: WriteOffStockInput!): CatalogueVariant! @staff(roles: [MANAGER])
+}

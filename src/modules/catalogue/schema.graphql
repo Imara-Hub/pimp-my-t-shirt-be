@@ -85,6 +85,10 @@ type ProductVariant {
   price: Int!
   "Shown as the old price. Null unless higher than price."
   compareAtPrice: Int
+  "At least one available to buy."
+  inStock: Boolean!
+  "In stock, but only a few left. The number is never shown."
+  fewLeft: Boolean!
 }
 
 type PriceRange {
@@ -108,6 +112,8 @@ type Product {
   "Only colours with a variant on sale."
   colours: [ProductColour!]!
   sizes: [ShirtSize!]!
+  "At least one size in stock."
+  inStock: Boolean!
   "Only variants on sale."
   variants: [ProductVariant!]!
 }
@@ -133,6 +139,8 @@ input ProductFilter {
   "Products with a price from minPrice to maxPrice (TZS)."
   minPrice: Int
   maxPrice: Int
+  "True: only products with at least one size in stock."
+  inStock: Boolean
 }
 
 "A variant as staff see it."
@@ -151,6 +159,16 @@ type CatalogueVariant {
   priceOverride: Int
   compareAtPriceOverride: Int
   costOverride: Int @staff(roles: [OWNER, MANAGER])
+  "On the shelf for online sales."
+  onHand: Int!
+  "Held for orders."
+  reserved: Int!
+  "onHand minus reserved: what can still be sold."
+  available: Int!
+  "This variant's own low-stock threshold; null uses the shop setting."
+  lowStockThresholdOverride: Int
+  "Available is at or below the threshold (its own or the shop's)."
+  lowStock: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime!
 }
@@ -260,6 +278,8 @@ input UpdateVariantInput {
   price: Int
   compareAtPrice: Int
   cost: Int
+  "Null goes back to the shop's low-stock threshold."
+  lowStockThreshold: Int
 }
 
 extend type Query {

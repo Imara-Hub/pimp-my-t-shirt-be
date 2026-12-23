@@ -53,6 +53,12 @@ export const ErrorCode = {
   PRODUCT_INCOMPLETE: 'PRODUCT_INCOMPLETE',
   /** The status change is not allowed (rule 9). */
   INVALID_STATUS_TRANSITION: 'INVALID_STATUS_TRANSITION',
+
+  // Feature 6: online stock
+  /** Not enough available stock (on hand minus reserved) for this; see details.variantId. */
+  OUT_OF_STOCK: 'OUT_OF_STOCK',
+  /** The change would leave less on hand than is reserved for orders; see details.reserved. */
+  STOCK_BELOW_RESERVED: 'STOCK_BELOW_RESERVED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

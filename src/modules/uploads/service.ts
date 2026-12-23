@@ -3,7 +3,7 @@ import { fileTypeFromBuffer } from 'file-type';
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import type { StaffActor } from '../../graphql/require-staff.js';
-import { AppError } from '../../graphql/errors.js';
+import { AppError, notFound } from '../../graphql/errors.js';
 import { toWebpVariants, UnreadableImageError } from '../../lib/images.js';
 import { logger } from '../../lib/logger.js';
 import { AttemptLimiter } from '../../lib/rate-limit.js';
@@ -78,7 +78,7 @@ const RequestDesignUploadInput = z.object({
 
 const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
 
-const notFound = () => new AppError(ErrorCode.NOT_FOUND, 'Upload not found');
+const uploadNotFound = () => notFound('Upload');
 
 /** Size and declared type against the purpose's limits, as BAD_USER_INPUT with field details. */
 function checkDeclared(rule: ImageRule | DesignRule, contentType: string, size: number): void {
@@ -218,7 +218,7 @@ async function reject(upload: UploadRecord, rejection: Rejection): Promise<never
 /** The outcome of an upload that is no longer PENDING: the record, or the error it was rejected with. */
 async function settledResult(id: Types.ObjectId): Promise<UploadRecord> {
   const current = await UploadModel.findById(id).lean<UploadRecord>();
-  if (!current || current.cleanupClaimedAt) throw notFound();
+  if (!current || current.cleanupClaimedAt) throw uploadNotFound();
   if (current.status === UploadStatus.READY) return current;
   if (current.status === UploadStatus.REJECTED) {
     throw new AppError(
@@ -363,7 +363,7 @@ async function markReady(
     },
     { returnDocument: 'after' },
   ).lean<UploadRecord>();
-  if (!ready) throw notFound();
+  if (!ready) throw uploadNotFound();
   logger.info({ uploadId: upload._id.toString(), purpose: upload.purpose }, 'upload ready');
   return ready;
 }
@@ -375,9 +375,9 @@ export async function completeImageUpload(
 ): Promise<UploadRecord> {
   const id = toObjectId(uploadId, 'uploadId');
   const upload = await UploadModel.findById(id).lean<UploadRecord>();
-  if (!upload) throw notFound();
+  if (!upload) throw uploadNotFound();
   const rule = UPLOAD_RULES[upload.purpose];
-  if (rule.kind !== 'image') throw notFound();
+  if (rule.kind !== 'image') throw uploadNotFound();
   assertMayUpload(actor, rule);
   return processUpload(id);
 }
@@ -406,7 +406,7 @@ export async function completeDesignUpload(
     upload.purpose !== UploadPurpose.CUSTOMER_DESIGN ||
     !keyMatches(upload, args.uploadKey)
   ) {
-    throw notFound();
+    throw uploadNotFound();
   }
   return processUpload(id);
 }
@@ -420,7 +420,7 @@ export async function designDownloadUrl(uploadId: unknown): Promise<SignedDownlo
     upload.purpose !== UploadPurpose.CUSTOMER_DESIGN ||
     upload.status !== UploadStatus.READY
   ) {
-    throw notFound();
+    throw uploadNotFound();
   }
   return getStorage().presignDownload({
     key: upload.storageKey,

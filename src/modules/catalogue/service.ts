@@ -1,6 +1,6 @@
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
-import { AppError } from '../../graphql/errors.js';
+import { AppError, notFound } from '../../graphql/errors.js';
 import { duplicateKeyOn } from '../../lib/mongo-errors.js';
 import {
   afterCursorFilter,
@@ -36,6 +36,7 @@ import { ErrorCode } from '../../shared/error-codes.js';
 import type { LocalizedText } from '../../shared/localized.js';
 import { zLocalizedText, zMoneyTzs, zObjectId, zPageArgs } from '../../shared/schemas.js';
 import { auditSnapshot, recordAudit, recordChange, type Actor } from '../audit/service.js';
+import { inStockProductIds } from '../stock/service.js';
 import { UploadPurpose } from '../uploads/rules.js';
 import { attachUpload, detachUpload, variantKey } from '../uploads/service.js';
 import {
@@ -126,11 +127,11 @@ const UpdateVariantInput = NewVariantInput.pick({
   price: true,
   compareAtPrice: true,
   cost: true,
-}).strict();
+})
+  .extend({ lowStockThreshold: z.number().int().min(0).max(1000).nullable().optional() })
+  .strict();
 
 // --- errors -----------------------------------------------------------------------------------
-
-const notFound = (what: string) => new AppError(ErrorCode.NOT_FOUND, `${what} not found`);
 
 function badField(field: string, message: string): AppError {
   return new AppError(ErrorCode.BAD_USER_INPUT, 'Invalid input', { fields: { [field]: message } });
@@ -772,7 +773,11 @@ export async function addVariants(
       }
       const reserved = new Set(explicit);
 
-      const docs: Omit<VariantRecord, '_id' | 'createdAt' | 'updatedAt'>[] = [];
+      // Stock starts at zero (schema defaults); only the stock service changes it.
+      const docs: Omit<
+        VariantRecord,
+        '_id' | 'createdAt' | 'updatedAt' | 'onHand' | 'reserved' | 'lowStockThreshold'
+      >[] = [];
       for (const [i, v] of inputs.entries()) {
         const colourId = new Types.ObjectId(v.colourId);
         const colour = product.colours.find((c) => c._id.equals(colourId));
@@ -880,7 +885,7 @@ export async function updateVariant(
         }
         set.sku = input.sku;
       }
-      for (const field of ['price', 'compareAtPrice', 'cost'] as const) {
+      for (const field of ['price', 'compareAtPrice', 'cost', 'lowStockThreshold'] as const) {
         if (input[field] !== undefined) set[field] = input[field];
       }
       // Checked against the stored values for what is not being changed, as for products.
@@ -950,6 +955,7 @@ const PublicListArgs = zPageArgs.extend({
       colours: z.array(zFamily).max(COLOUR_FAMILIES.length).nullish(),
       minPrice: zMoneyTzs.nullish(),
       maxPrice: zMoneyTzs.nullish(),
+      inStock: z.boolean().nullish(),
     })
     .strict()
     .nullish(),
@@ -1019,6 +1025,7 @@ export async function listPublicProducts(rawArgs: unknown): Promise<Connection<P
   if (f.colours?.length) filter.colourFamilies = { $in: f.colours };
   if (f.minPrice != null) filter.maxPrice = { $gte: f.minPrice };
   if (f.maxPrice != null) filter.minPrice = { $lte: f.maxPrice };
+  if (f.inStock) filter._id = { $in: await inStockProductIds() };
 
   const sort = publicSort(args.sort, args.language);
   Object.assign(filter, keysetAfterFilter(sort.spec, sort.key, args.after));

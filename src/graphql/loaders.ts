@@ -7,6 +7,8 @@ import {
   type VariantRecord,
 } from '../modules/catalogue/model.js';
 import { slugsOfProducts } from '../modules/catalogue/service.js';
+import type { ShopSettingsRecord } from '../modules/settings/model.js';
+import { getSettings } from '../modules/settings/service.js';
 import { StaffModel, type StaffRecord } from '../modules/staff/model.js';
 
 /** A loader that fetches documents by id in one query and answers null for missing ones. */
@@ -44,6 +46,11 @@ export function createLoaders() {
     }),
     /** Every slug (current and old) of each product, newest first. */
     slugsByProductId: new DataLoader<string, string[]>((ids) => slugsOfProducts(ids)),
+    /** The shop settings, read at most once per request (key: "shop"). */
+    settings: new DataLoader<'shop', ShopSettingsRecord>(async (keys) => {
+      const settings = await getSettings();
+      return keys.map(() => settings);
+    }),
   };
 }
 

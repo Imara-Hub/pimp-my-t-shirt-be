@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Types } from 'mongoose';
+import { makeInsertOnly } from '../../lib/insert-only.js';
 import { ALL_STAFF_ROLES, type StaffRole } from '../../shared/roles.js';
 
 export const AuditActorType = { STAFF: 'STAFF', SYSTEM: 'SYSTEM' } as const;
@@ -51,29 +52,8 @@ auditSchema.index({ actorId: 1, _id: -1 });
 auditSchema.index({ action: 1, _id: -1 });
 auditSchema.index({ createdAt: -1 });
 
-// No edits or deletes through the application, whatever the code path. (Database-user permissions
-// that allow only insert and find are part of the deployment guide.)
-const blocked = [
-  'updateOne',
-  'updateMany',
-  'findOneAndUpdate',
-  'replaceOne',
-  'findOneAndReplace',
-  'deleteOne',
-  'deleteMany',
-  'findOneAndDelete',
-] as const;
-for (const op of blocked) {
-  auditSchema.pre(op, () => {
-    throw new AuditImmutableError();
-  });
-}
-auditSchema.pre('bulkWrite', () => {
-  throw new AuditImmutableError();
-});
-auditSchema.pre('save', function () {
-  if (!this.isNew) throw new AuditImmutableError();
-});
+// No edits or deletes through the application, whatever the code path.
+makeInsertOnly(auditSchema, () => new AuditImmutableError());
 
 export const AuditEntryModel = mongoose.model<AuditEntryRecord>(
   'AuditEntry',

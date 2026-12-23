@@ -25,6 +25,7 @@ const config: CodegenConfig = {
           ProductPhoto: '../../modules/catalogue/model.js#ProductPhotoRecord',
           ProductVariant: '../../modules/catalogue/model.js#VariantView',
           CatalogueVariant: '../../modules/catalogue/model.js#VariantView',
+          StockMovement: '../../modules/stock/model.js#StockMovementRecord',
         },
       },
     },

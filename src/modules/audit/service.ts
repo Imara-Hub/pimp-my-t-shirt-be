@@ -76,24 +76,36 @@ export interface AuditInput {
   after?: Record<string, unknown> | null;
 }
 
+/** Who made a change, as stored on audit entries and stock movements. */
+export function actorColumns(actor: Actor): {
+  actorType: AuditActorType;
+  actorId: Types.ObjectId | null;
+  actorRole: StaffRole | null;
+  requestId: string | null;
+} {
+  const staff = actor.type === 'STAFF';
+  return {
+    actorType: staff ? AuditActorType.STAFF : AuditActorType.SYSTEM,
+    actorId: staff ? new Types.ObjectId(actor.staffId) : null,
+    actorRole: staff ? actor.role : null,
+    requestId: actor.requestId ?? null,
+  };
+}
+
 /**
  * Writes one audit entry. `session` is required: the entry must be saved in the same transaction
  * as the change it describes, so neither can exist without the other.
  */
 export async function recordAudit(input: AuditInput, session: ClientSession): Promise<void> {
-  const { actor } = input;
   await AuditEntryModel.create(
     [
       {
         action: input.action,
-        actorType: actor.type === 'STAFF' ? AuditActorType.STAFF : AuditActorType.SYSTEM,
-        actorId: actor.type === 'STAFF' ? new Types.ObjectId(actor.staffId) : null,
-        actorRole: actor.type === 'STAFF' ? actor.role : null,
+        ...actorColumns(input.actor),
         entityType: input.entityType,
         entityId: input.entityId.toString(),
         before: input.before ?? null,
         after: input.after ?? null,
-        requestId: actor.requestId ?? null,
       },
     ],
     { session },

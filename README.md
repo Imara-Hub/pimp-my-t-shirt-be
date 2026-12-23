@@ -155,6 +155,26 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
 - **Staff**: all roles read the catalogue (`catalogueProducts`, `catalogueProduct`); only OWNER and
   MANAGER see cost and change anything. Every change is in the audit log.
 
+### Online stock
+
+- Each variant has **on hand** (on the shelf for online sales), **reserved** (held for orders) and
+  **available** = on hand - reserved. None can go below zero. Stock changes only through
+  `src/modules/stock/service.ts`, in a transaction, with a conditional atomic update, and every change
+  writes a `StockMovement` (insert-only, like the audit log).
+- **Staff (OWNER, MANAGER)**: `receiveStock` (NEW_STOCK, RETURNED, OTHER), `adjustStock` with the number
+  counted (STOCK_COUNT, FOUND, CORRECTION, OTHER; never below reserved), `writeOffStock` (DAMAGED, LOST,
+  STOLEN, SAMPLE, OTHER; only from available). OTHER needs a note. All three are audited. `stockMovements`
+  (history, newest first) and `lowStock` (available at or below the threshold, least first).
+- **Low-stock threshold**: shop setting `lowStockThreshold` (default 3), with an optional override per
+  variant (`updateVariant`).
+- **Storefront** sees only `inStock` and `fewLeft` (in stock and at or below the threshold), never the
+  numbers, plus an `inStock` filter on `products`.
+- **Reservations** (no API; checkout uses them from Feature 10): `reserveStock` (all lines or none,
+  OUT_OF_STOCK), `confirmReservation`, `commitReservation`, `releaseReservation`, with states
+  `HELD -> CONFIRMED -> COMMITTED`, `HELD / CONFIRMED -> RELEASED`. They run inside the caller's
+  transaction. The `release-expired-holds` job (every minute) releases HELD reservations past their
+  expiry; each is claimed atomically, so several servers can run it at once.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

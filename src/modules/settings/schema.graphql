@@ -34,6 +34,8 @@ type ShopSettings {
   payOnDeliveryEnabled: Boolean!
   "Largest order total in TZS allowed with pay on delivery. Null means no limit."
   payOnDeliveryMaxAmount: Int
+  "A variant with this many or fewer available is low stock (staff) and shows few left (storefront). Default 3."
+  lowStockThreshold: Int!
   updatedAt: DateTime!
 }
 
@@ -56,6 +58,7 @@ input UpdateShopSettingsInput {
   depositPercent: Int
   payOnDeliveryEnabled: Boolean
   payOnDeliveryMaxAmount: Int
+  lowStockThreshold: Int
 }
 
 extend type Query {

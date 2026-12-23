@@ -190,6 +190,31 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER', 'MANAGER'],
     source: '{ auditLog { edges { node { action actor { id } } } } }',
   },
+  {
+    field: 'Query.stockMovements',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ stockMovements { edges { node { id actor { id } } } } }',
+  },
+  {
+    field: 'Query.lowStock',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ lowStock { edges { node { id available } } } }',
+  },
+  {
+    field: 'Mutation.receiveStock',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { receiveStock(input: { variantId: "${UNKNOWN_ID}", quantity: 1, reason: NEW_STOCK }) { id } }`,
+  },
+  {
+    field: 'Mutation.adjustStock',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { adjustStock(input: { variantId: "${UNKNOWN_ID}", countedOnHand: 1, reason: STOCK_COUNT }) { id } }`,
+  },
+  {
+    field: 'Mutation.writeOffStock',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { writeOffStock(input: { variantId: "${UNKNOWN_ID}", quantity: 1, reason: DAMAGED }) { id } }`,
+  },
 ];
 
 let schema: GraphQLSchema;

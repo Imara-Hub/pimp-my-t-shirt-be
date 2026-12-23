@@ -46,6 +46,7 @@ const UpdateSettingsInput = z
     depositPercent: z.number().int().min(10).max(100).optional(),
     payOnDeliveryEnabled: z.boolean().optional(),
     payOnDeliveryMaxAmount: zMoneyTzs.nullable().optional(),
+    lowStockThreshold: z.number().int().min(0).max(1000).optional(),
   })
   .strict();
 
@@ -60,7 +61,8 @@ export async function getSettings(session?: ClientSession): Promise<ShopSettings
     null,
     options,
   ).lean<ShopSettingsRecord>();
-  if (existing) return existing;
+  // Settings added by later features get their default until first saved.
+  if (existing) return { ...DEFAULT_SETTINGS, ...existing };
   try {
     await ShopSettingsModel.create([{ _id: SETTINGS_ID, ...DEFAULT_SETTINGS }], options);
   } catch (err) {
@@ -125,11 +127,13 @@ export async function updateSettings(actor: Actor, rawInput: unknown): Promise<S
       await applyLogo(input.logoUploadId, before, set, session);
     }
     if (Object.keys(set).length === 0) return before;
-    const after = (await ShopSettingsModel.findOneAndUpdate(
+    const saved = (await ShopSettingsModel.findOneAndUpdate(
       { _id: SETTINGS_ID },
       { $set: set },
       { returnDocument: 'after', runValidators: true, session },
     ).lean<ShopSettingsRecord>())!;
+    // Same defaults as getSettings for fields saved before they existed, so the diff is only `set`.
+    const after = { ...DEFAULT_SETTINGS, ...saved };
     await recordChange(
       {
         actor,

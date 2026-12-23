@@ -17,6 +17,10 @@ export class AppError extends GraphQLError {
   }
 }
 
+/** NOT_FOUND for `what` (e.g. "Variant not found"). */
+export const notFound = (what: string): AppError =>
+  new AppError(ErrorCode.NOT_FOUND, `${what} not found`);
+
 /** Yoga's maskError hook: passes through expected errors and hides everything else. */
 export function maskError(
   error: unknown,

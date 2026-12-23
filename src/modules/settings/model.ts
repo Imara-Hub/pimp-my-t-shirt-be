@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Types } from 'mongoose';
+import { DEFAULT_LOW_STOCK_THRESHOLD } from '../../shared/stock.js';
 import {
   localizedTextSchema as localizedText,
   type LocalizedText,
@@ -31,6 +32,8 @@ export interface ShopSettingsRecord {
   payOnDeliveryEnabled: boolean;
   /** Largest order total (TZS) allowed with pay on delivery; null means no limit. */
   payOnDeliveryMaxAmount: number | null;
+  /** A variant with this many or fewer available is "low stock" (staff) and "few left" (storefront). */
+  lowStockThreshold: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -49,6 +52,7 @@ export const DEFAULT_SETTINGS: Omit<ShopSettingsRecord, '_id' | 'createdAt' | 'u
   depositPercent: 50,
   payOnDeliveryEnabled: true,
   payOnDeliveryMaxAmount: null,
+  lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
 };
 
 const contacts = new Schema<ShopContacts>(
@@ -75,6 +79,7 @@ const settingsSchema = new Schema<ShopSettingsRecord>(
     depositPercent: { type: Number, required: true, min: 10, max: 100 },
     payOnDeliveryEnabled: { type: Boolean, required: true },
     payOnDeliveryMaxAmount: { type: Number, default: null, min: 0 },
+    lowStockThreshold: { type: Number, required: true, min: 0, max: 1000 },
   },
   { timestamps: true, versionKey: false },
 );
