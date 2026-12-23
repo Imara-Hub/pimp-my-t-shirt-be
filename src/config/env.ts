@@ -58,6 +58,14 @@ const EnvSchema = z
     OTP_SECRET: z.string().min(32, { message: 'must be at least 32 characters' }),
     /** console: prints SMS in the server console (development and tests only). */
     SMS_DRIVER: z.enum(['console']).default('console'),
+
+    // Online payments (Feature 11). Only the mock gateway exists until the real one is added.
+    PAYMENT_DRIVER: z.enum(['mock']).default('mock'),
+    /** Signs mock gateway webhooks. Development and tests only. */
+    MOCK_PAYMENT_WEBHOOK_SECRET: z
+      .string()
+      .min(32, { message: 'must be at least 32 characters' })
+      .optional(),
   })
   .refine((env) => env.COOKIE_SAMESITE !== 'none' || env.COOKIE_SECURE, {
     message: 'must be true when COOKIE_SAMESITE=none (browsers reject the cookie otherwise)',
@@ -74,6 +82,14 @@ const EnvSchema = z
   .refine((env) => env.NODE_ENV !== 'production' || env.SMS_DRIVER !== 'console', {
     message: 'console SMS is for development only; set a real SMS gateway in production',
     path: ['SMS_DRIVER'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || env.PAYMENT_DRIVER !== 'mock', {
+    message: 'the mock payment gateway is for development only; set the real gateway in production',
+    path: ['PAYMENT_DRIVER'],
+  })
+  .refine((env) => env.PAYMENT_DRIVER !== 'mock' || env.MOCK_PAYMENT_WEBHOOK_SECRET !== undefined, {
+    message: 'is required when PAYMENT_DRIVER=mock',
+    path: ['MOCK_PAYMENT_WEBHOOK_SECRET'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.STORAGE_DRIVER === 's3', {
     message: 'must be s3 in production (local storage is for tests only)',

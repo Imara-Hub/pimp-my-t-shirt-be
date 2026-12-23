@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => ({
       JWT_ACCESS_SECRET: 'test-only-jwt-secret-0123456789abcdef',
       BCRYPT_COST: '4',
       OTP_SECRET: 'test-only-otp-secret-0123456789abcdef',
+      MOCK_PAYMENT_WEBHOOK_SECRET: 'test-only-mock-payment-secret-0123456789',
       // Tests talk plain HTTP; the production defaults (none + secure) are covered in cookies.test.ts.
       COOKIE_SAMESITE: 'lax',
       COOKIE_SECURE: 'false',

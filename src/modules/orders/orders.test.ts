@@ -281,7 +281,7 @@ describe('placeOrder', () => {
       number: 'W-000001',
       channel: 'WEB',
       status: 'PENDING',
-      paymentStatus: 'UNPAID',
+      paymentStatus: 'PENDING', // the mobile-money prompt went out (Feature 11)
       paymentMethod: 'ONLINE',
       customer: { name: 'Asha Juma', phone: PHONE, email: null },
       subtotal: 50_000,

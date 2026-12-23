@@ -45,6 +45,7 @@ const config: CodegenConfig = {
           PublicOrderLine: '../../modules/orders/model.js#OrderLineRecord',
           OrderDelivery: '../../modules/orders/model.js#OrderDeliveryRecord',
           PlacedOrder: '../../modules/orders/service.js#PlacedOrder as PlacedOrderResult',
+          Payment: '../../modules/payments/model.js#PaymentRecord',
         },
       },
     },

@@ -248,6 +248,29 @@ The local SeaweedFS keys in `docker/seaweedfs/s3.json` are for development only.
   `unitCost` for OWNER and MANAGER only.
 - **Limits per IP** (per 10 minutes): 60 checkouts, 60 code requests, 60 tracking requests.
 
+### Online payments
+
+- **`PaymentProvider`** (`src/providers/payment/`): `initiate`, `verify`, `parseWebhook`, optional
+  `refund`. Only the **mock** gateway exists (`PAYMENT_DRIVER=mock`, refused in production); the real
+  gateway adapter is added once the account is known, from its official documentation.
+- **Flow**: `placeOrder` (pay online) records a payment attempt and sends the prompt to the buyer's phone
+  (or `paymentPhone`); payment status `PENDING`. One attempt at a time per order. `retryOrderPayment`
+  (public code + phone) while the hold lasts; an attempt unanswered for 2 minutes may be replaced.
+- **Webhook** `POST /webhooks/payments/:provider` (raw body): signature check (401), event stored by its
+  unique id (a duplicate answers 200 and is ignored), then the server **asks the gateway** for the
+  transaction (the body is never trusted) and compares reference, amount and currency. Any difference:
+  attempt `MISMATCH`, not accepted, refund flagged if money arrived. A handling error answers 500 so the
+  gateway's retry handles it again.
+- **Paid**: in one transaction the attempt `SUCCEEDED`, order `PAID` and `CONFIRMED`, reservation
+  `CONFIRMED`. **Paid after the hold ran out**: stock reserved again (`EXPIRED -> CONFIRMED`), or, with
+  no stock, `REFUND_DUE` plus a staff alert (a warning log and `refundDueOrders` until Feature 13). A
+  second payment for a paid order is flagged for refund.
+- **Missed webhooks**: the `check-pending-payments` job asks the gateway about attempts still waiting
+  after a minute (claimed one by one, safe on several servers), and gives up after 24 hours.
+- **Staff**: `Order.payments`, `paymentIssues` and `refundDueOrders` (OWNER and MANAGER).
+- **Development only**: `devSimulatePayment` returns the signed webhook the mock gateway would send;
+  Postman POSTs it to the real webhook route. `devCheckPendingPayments` runs the job.
+
 ### Conventions
 
 - **Access is denied by default.** Every Query and Mutation field must be marked `@public` or

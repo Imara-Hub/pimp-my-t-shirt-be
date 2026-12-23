@@ -68,6 +68,12 @@ export interface OrderRecord {
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod;
+  /** Pay online: the mobile-money number the prompt goes to (the buyer's own unless given). */
+  paymentPhone: string | null;
+  /** Set when money arrived that must be given back (e.g. paid after the hold ran out, no stock). */
+  refundDueAt: Date | null;
+  /** When the order became PAID. */
+  paidAt: Date | null;
   language: 'sw' | 'en';
   customerId: Types.ObjectId;
   customer: OrderCustomerRecord;
@@ -145,6 +151,9 @@ const orderSchema = new Schema<OrderRecord>(
     status: { type: String, enum: Object.values(OrderStatus), required: true },
     paymentStatus: { type: String, enum: Object.values(PaymentStatus), required: true },
     paymentMethod: { type: String, enum: Object.values(PaymentMethod), required: true },
+    paymentPhone: { type: String, default: null },
+    refundDueAt: { type: Date, default: null },
+    paidAt: { type: Date, default: null },
     language: { type: String, enum: ['sw', 'en'], required: true },
     customerId: { type: Schema.Types.ObjectId, required: true },
     customer: {
@@ -187,6 +196,8 @@ const orderSchema = new Schema<OrderRecord>(
   },
   { timestamps: true, versionKey: false },
 );
+// Staff list of orders whose money must be given back.
+orderSchema.index({ paymentStatus: 1, _id: -1 });
 // A customer's order history, newest first.
 orderSchema.index({ customerId: 1, createdAt: -1, _id: -1 });
 

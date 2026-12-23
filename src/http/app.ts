@@ -6,6 +6,7 @@ import { createYogaServer } from '../graphql/yoga.js';
 import { createDevStorageRouter } from './dev-storage.router.js';
 import { errorHandler, notFoundHandler } from './errors.js';
 import { healthHandler } from './health.js';
+import { paymentWebhookHandler } from './payment-webhooks.js';
 import { requestContext } from './request-context.middleware.js';
 import { createWebhooksRouter } from './webhooks.router.js';
 
@@ -23,7 +24,13 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(requestContext);
 
   // Raw body for signature checks. Must stay before any JSON parser.
-  app.use('/webhooks', createWebhooksRouter(options.webhookHandlers));
+  app.use(
+    '/webhooks',
+    createWebhooksRouter({
+      '/payments/:provider': paymentWebhookHandler,
+      ...options.webhookHandlers,
+    }),
+  );
 
   app.get('/health', healthHandler);
 

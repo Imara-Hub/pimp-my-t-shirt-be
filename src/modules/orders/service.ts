@@ -24,6 +24,7 @@ import {
   ORDER_SEQUENCE,
   ORDER_TRANSITIONS,
   OrderChannel,
+  PAYMENT_STATUS_TRANSITIONS,
   OrderStatus,
   PaymentStatus,
   PUBLIC_CODE_LENGTH,
@@ -74,7 +75,7 @@ export const orderLimits = {
 
 /** Who changed an order's status, as stored in its history. */
 const BUYER = 'BUYER';
-const SYSTEM = 'SYSTEM';
+export const SYSTEM = 'SYSTEM';
 
 // --- placing an order -------------------------------------------------------------------------
 
@@ -87,6 +88,8 @@ const PlaceOrderInput = z
     clientRequestId: z.string().trim().min(8).max(100),
     paymentMethod: z.enum(PaymentMethod),
     customer: z.object({ name: zText(100), phone: zTzMobile, email: zEmail.nullish() }).strict(),
+    /** Pay online: another mobile-money number to pay from (the buyer's own by default). */
+    paymentPhone: zTzMobile.nullish(),
     address: z
       .object({
         area: z.string().trim().min(2).max(120),
@@ -108,6 +111,20 @@ export interface PlacedOrder {
   created: boolean;
   /** Pay on delivery: whether the SMS code went out (if not, the buyer asks for a new one). */
   codeSent: boolean;
+  /** Pay online: whether the payment prompt went out (if not, the buyer retries). */
+  paymentStarted: boolean;
+}
+
+/**
+ * Starts the online payment of a just-placed order (registered by the payments module, so orders do
+ * not depend on it). Returns the order as it is afterwards, and whether the prompt went out.
+ */
+export type PaymentStarter = (
+  order: OrderRecord,
+) => Promise<{ order: OrderRecord; started: boolean }>;
+let paymentStarter: PaymentStarter | null = null;
+export function setPaymentStarter(starter: PaymentStarter | null): void {
+  paymentStarter = starter;
 }
 
 const checkoutRefused = (code: ErrorCode, message: string, details?: Record<string, unknown>) =>
@@ -152,7 +169,7 @@ function snapshotLines(quote: CartQuote): OrderLineRecord[] {
 export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<PlacedOrder> {
   const input = parseInput(PlaceOrderInput, rawInput);
   const earlier = await repeatOf(input.clientRequestId, input.cartToken);
-  if (earlier) return { order: earlier, created: false, codeSent: false };
+  if (earlier) return { order: earlier, created: false, codeSent: false, paymentStarted: false };
   await orderLimits.checkoutsByIp.hit(ipKey(meta.ip));
 
   let placed: { order: OrderRecord; code: string | null };
@@ -164,7 +181,7 @@ export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<Pl
     const cartGone = err instanceof AppError && err.code === ErrorCode.NOT_FOUND;
     if (cartGone || duplicateKeyOn(err)?.index.startsWith('clientRequestId')) {
       const order = await repeatOf(input.clientRequestId, input.cartToken);
-      if (order) return { order, created: false, codeSent: false };
+      if (order) return { order, created: false, codeSent: false, paymentStarted: false };
     }
     throw err;
   }
@@ -186,7 +203,17 @@ export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<Pl
       logger.warn({ err, orderNumber: placed.order.number }, 'order confirmation SMS not sent');
     }
   }
-  return { order: placed.order, created: true, codeSent };
+  let order = placed.order;
+  let paymentStarted = false;
+  if (order.paymentMethod === PaymentMethod.ONLINE && paymentStarter) {
+    try {
+      ({ order, started: paymentStarted } = await paymentStarter(order));
+    } catch (err) {
+      // The order stands; the buyer retries the payment while the hold lasts.
+      logger.warn({ err, orderNumber: order.number }, 'online payment not started');
+    }
+  }
+  return { order, created: true, codeSent, paymentStarted };
 }
 
 async function createOrder(
@@ -260,6 +287,10 @@ async function createOrder(
     status: OrderStatus.PENDING,
     paymentStatus: PaymentStatus.UNPAID,
     paymentMethod: input.paymentMethod,
+    paymentPhone:
+      input.paymentMethod === PaymentMethod.ONLINE ? (input.paymentPhone ?? customer.phone) : null,
+    refundDueAt: null,
+    paidAt: null,
     language: input.language,
     customerId: customer._id,
     customer: {
@@ -340,6 +371,29 @@ export async function moveOrder(
   return moved;
 }
 
+/**
+ * One atomic payment-status change through its own state machine (PAYMENT_STATUS_TRANSITIONS).
+ * Returns null when the order is no longer in a status that may move to `to` (a parallel change
+ * won); throws INVALID_STATUS_TRANSITION when the change is not in the table at all.
+ */
+export async function movePaymentStatus(
+  id: Types.ObjectId,
+  to: PaymentStatus,
+  session: ClientSession,
+  set: Record<string, unknown> = {},
+): Promise<OrderRecord | null> {
+  const current = await OrderModel.findById(id, { paymentStatus: 1 }, { session }).lean<
+    Pick<OrderRecord, 'paymentStatus'>
+  >();
+  if (!current) throw notFound('Order');
+  assertTransition(PAYMENT_STATUS_TRANSITIONS, 'payment', current.paymentStatus, to);
+  return OrderModel.findOneAndUpdate(
+    { _id: id, paymentStatus: { $in: statusesLeadingTo(PAYMENT_STATUS_TRANSITIONS, to) } },
+    { $set: { paymentStatus: to, ...set } },
+    { returnDocument: 'after', session },
+  ).lean<OrderRecord>();
+}
+
 /** Hold ran out before the order was confirmed: the order expires with it (same transaction). */
 onHoldExpired(async (reservation: ReservationRecord, session: ClientSession) => {
   if (!reservation.reference?.startsWith(ORDER_REFERENCE_PREFIX)) return;
@@ -355,7 +409,7 @@ onHoldExpired(async (reservation: ReservationRecord, session: ClientSession) => 
 // --- pay on delivery: phone confirmation ------------------------------------------------------
 
 /** The buyer's order by its public code (any case, with or without the dash). */
-async function byPublicCode(rawCode: unknown): Promise<OrderRecord> {
+export async function byPublicCode(rawCode: unknown): Promise<OrderRecord> {
   const code = typeof rawCode === 'string' ? normalizeCode(rawCode) : '';
   if (code.length !== PUBLIC_CODE_LENGTH) throw notFound('Order');
   const order = await OrderModel.findOne({ publicCode: code }).lean<OrderRecord>();
@@ -432,12 +486,19 @@ export async function trackOrder(
   meta: OrderMeta,
 ): Promise<OrderRecord> {
   await orderLimits.trackingByIp.hit(ipKey(meta.ip));
+  return buyerOrder(publicCode, rawPhone);
+}
+
+/**
+ * The buyer's own order: the public code and the phone it was placed with must both match. The same
+ * NOT_FOUND for a wrong code and a wrong phone: nothing to learn by guessing. Callers rate-limit.
+ */
+export async function buyerOrder(publicCode: unknown, rawPhone: unknown): Promise<OrderRecord> {
   const phone = typeof rawPhone === 'string' ? normalizeTzMobile(rawPhone) : null;
   const order = await byPublicCode(publicCode).catch((err: unknown) => {
     if (err instanceof AppError && err.code === ErrorCode.NOT_FOUND) return null;
     throw err;
   });
-  // The same answer for a wrong code and a wrong phone: nothing to learn by guessing.
   if (!order || !phone || order.customer.phone !== phone) throw notFound('Order');
   return order;
 }

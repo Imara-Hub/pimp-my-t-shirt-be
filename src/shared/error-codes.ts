@@ -97,6 +97,14 @@ export const ErrorCode = {
   ORDER_EXPIRED: 'ORDER_EXPIRED',
   /** This clientRequestId was already used for another cart. */
   REQUEST_ID_REUSED: 'REQUEST_ID_REUSED',
+
+  // Feature 11: online payments
+  /** A payment prompt for this order is still waiting for an answer. */
+  PAYMENT_IN_PROGRESS: 'PAYMENT_IN_PROGRESS',
+  /** The gateway did not accept the payment request; try again. */
+  PAYMENT_START_FAILED: 'PAYMENT_START_FAILED',
+  /** The order is already paid. */
+  ALREADY_PAID: 'ALREADY_PAID',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

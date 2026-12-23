@@ -98,6 +98,8 @@ type PlacedOrder {
   created: Boolean!
   "Pay on delivery: whether the SMS code went out. If not, ask for a new one."
   codeSent: Boolean!
+  "Pay online: whether the mobile-money prompt went out. If not, retry the payment."
+  paymentStarted: Boolean!
 }
 
 type OrderCustomer {
@@ -163,6 +165,8 @@ input PlaceOrderInput {
   customer: OrderCustomerInput!
   "Required for delivery; leave out for pickup."
   address: DeliveryAddressInput
+  "Pay online: another mobile-money number to pay from. Default: the buyer's phone."
+  paymentPhone: String
   "The total the buyer saw (quoteCart). A different total is refused with PRICE_CHANGED."
   expectedTotal: Int!
   "SMS language. Default SW."

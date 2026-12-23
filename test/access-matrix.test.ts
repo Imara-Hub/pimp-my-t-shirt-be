@@ -304,6 +304,21 @@ const OPERATIONS: Operation[] = [
     roles: [],
     source: 'mutation { resendOrderCode(publicCode: "x") { status } }',
   },
+  {
+    field: 'Mutation.retryOrderPayment',
+    roles: [],
+    source: 'mutation { retryOrderPayment(input: { publicCode: "x", phone: "x" }) { status } }',
+  },
+  {
+    field: 'Query.paymentIssues',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ paymentIssues { edges { cursor } } }',
+  },
+  {
+    field: 'Query.refundDueOrders',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ refundDueOrders { edges { cursor } } }',
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',
@@ -329,6 +344,17 @@ const OPERATIONS: Operation[] = [
     field: 'Mutation.devRecordCustomer',
     roles: [],
     source: 'mutation { devRecordCustomer(input: { phone: "x", name: "x" }) { id } }',
+  },
+  {
+    field: 'Mutation.devSimulatePayment',
+    roles: [],
+    source:
+      'mutation { devSimulatePayment(input: { publicCode: "x", outcome: SUCCEEDED }) { body } }',
+  },
+  {
+    field: 'Mutation.devCheckPendingPayments',
+    roles: [],
+    source: 'mutation { devCheckPendingPayments }',
   },
   {
     field: 'Query.devQuoteDelivery',
