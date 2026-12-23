@@ -34,7 +34,7 @@ import {
   type Size,
 } from '../../shared/catalogue.js';
 import { ErrorCode } from '../../shared/error-codes.js';
-import type { LocalizedText } from '../../shared/localized.js';
+import { languageOf, type LocalizedText } from '../../shared/localized.js';
 import { zLocalizedText, zMoneyTzs, zObjectId, zPageArgs } from '../../shared/schemas.js';
 import { auditSnapshot, recordAudit, recordChange, type Actor } from '../audit/service.js';
 import { inStockProductIds } from '../stock/service.js';
@@ -969,7 +969,7 @@ function publicSort(
     case ProductSort.PRICE_HIGH_LOW:
       return { spec: { field: 'minPrice', direction: -1 }, key: sort, valueOf: (p) => p.minPrice! };
     case ProductSort.NAME: {
-      const lang = language === 'EN' ? 'en' : 'sw';
+      const lang = languageOf(language);
       return {
         spec: { field: `sortName.${lang}`, direction: 1 },
         key: `${sort}:${lang}`,

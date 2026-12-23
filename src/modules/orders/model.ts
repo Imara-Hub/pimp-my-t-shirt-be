@@ -356,6 +356,8 @@ orderSchema.index(
   { partialFilterExpression: { liveSessionId: { $type: 'objectId' } } },
 );
 orderSchema.index({ 'customer.phone': 1, _id: -1 });
+// Reports read every order placed in a period (Feature 17).
+orderSchema.index({ createdAt: 1 });
 // A customer's order history, newest first.
 orderSchema.index({ customerId: 1, createdAt: -1, _id: -1 });
 

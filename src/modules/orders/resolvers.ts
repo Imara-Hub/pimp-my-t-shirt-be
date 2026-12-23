@@ -1,3 +1,4 @@
+import { languageOf } from '../../shared/localized.js';
 import type { Resolvers } from '../../graphql/generated/resolvers-types.js';
 import { requestMeta as meta } from '../../graphql/context.js';
 import { staffWho } from '../../graphql/loaders.js';
@@ -8,7 +9,6 @@ import type { OrderRecord } from './model.js';
 import * as processing from './processing.js';
 import * as orders from './service.js';
 
-const language = (l: string | null | undefined) => (l === 'EN' ? 'en' : 'sw');
 const pending = (o: OrderRecord) => o.status === OrderStatus.PENDING;
 
 const shared = {
@@ -25,7 +25,7 @@ export const ordersResolvers: Resolvers = {
   },
   Mutation: {
     placeOrder: (_p, { input }, ctx) =>
-      orders.placeOrder({ ...input, language: language(input.language) }, meta(ctx)),
+      orders.placeOrder({ ...input, language: languageOf(input.language) }, meta(ctx)),
     confirmOrderPhone: (_p, { publicCode, code }, ctx) =>
       orders.confirmOrderPhone(publicCode, code, meta(ctx)),
     resendOrderCode: (_p, { publicCode }, ctx) => orders.resendOrderCode(publicCode, meta(ctx)),
