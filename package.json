@@ -28,6 +28,7 @@
     "e2e:server": "tsx src/scripts/e2e-server.ts",
     "storage:init": "tsx --env-file=.env src/scripts/init-storage.ts",
     "seed:owner": "tsx --env-file=.env src/scripts/seed-owner.ts",
+    "seed:demo": "tsx --env-file=.env src/scripts/seed-demo.ts",
     "db:up": "docker compose up -d mongo storage",
     "db:down": "docker compose down"
   },

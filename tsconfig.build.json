@@ -7,5 +7,10 @@
     "sourceMap": true
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/scripts/test-api.ts"]
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/scripts/test-api.ts",
+    "src/scripts/seed-demo.ts",
+    "src/scripts/demo"
+  ]
 }
