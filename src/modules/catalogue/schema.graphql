@@ -55,6 +55,14 @@ type Category {
   sortOrder: Int!
   "Always true on the storefront; staff also see inactive ones."
   active: Boolean!
+  "A short line for the category tile and page header."
+  description: LocalizedText
+  "WebP, up to 1200 px."
+  imageUrl: String
+  "WebP, up to 400 px."
+  imageThumbnailUrl: String
+  "Send it again in updateCategory to keep the image."
+  imageUploadId: ID @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
 }
 
 type ProductPhoto {
@@ -218,6 +226,9 @@ input CreateCategoryInput {
   "Made from the English name when left out."
   slug: String
   sortOrder: Int
+  description: LocalizedTextInput
+  "A READY CATEGORY_IMAGE upload (requestImageUpload, then completeImageUpload)."
+  imageUploadId: ID
 }
 
 input UpdateCategoryInput {
@@ -226,6 +237,10 @@ input UpdateCategoryInput {
   sortOrder: Int
   "Inactive categories and their products are hidden from the storefront."
   active: Boolean
+  "Null removes it."
+  description: LocalizedTextInput
+  "A READY CATEGORY_IMAGE upload; null removes the image."
+  imageUploadId: ID
 }
 
 input CreateProductInput {

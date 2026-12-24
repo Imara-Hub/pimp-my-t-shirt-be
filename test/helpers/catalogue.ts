@@ -18,12 +18,19 @@ export async function newCategory(actor: Actor, name = 'T-shirts'): Promise<Cate
   return catalogue.createCategory(actor, { name: text(name) });
 }
 
-/** A READY product photo upload (the upload flow itself is tested in the uploads module). */
-export async function readyPhoto(): Promise<string> {
+/** A READY image upload (the upload flow itself is tested in the uploads module). */
+export async function readyPhoto(
+  purpose:
+    | 'PRODUCT_PHOTO'
+    | 'SHOP_LOGO'
+    | 'CATEGORY_IMAGE'
+    | 'BANNER_IMAGE'
+    | 'PAGE_IMAGE' = 'PRODUCT_PHOTO',
+): Promise<string> {
   const _id = new Types.ObjectId();
   await UploadModel.create({
     _id,
-    purpose: 'PRODUCT_PHOTO',
+    purpose,
     status: UploadStatus.READY,
     fileName: 'tee.png',
     declaredType: 'image/png',

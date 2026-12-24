@@ -73,6 +73,9 @@ export const catalogueResolvers: Resolvers = {
   },
   Category: {
     id: (c) => c._id.toString(),
+    imageUrl: (c) => publicUrlOf(c.imageKey ?? null),
+    imageThumbnailUrl: (c) => publicUrlOf(c.imageThumbnailKey ?? null),
+    imageUploadId: (c) => c.imageUploadId?.toString() ?? null,
   },
   ProductColour: {
     id: (c) => c._id.toString(),

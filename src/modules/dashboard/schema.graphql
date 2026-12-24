@@ -1,0 +1,46 @@
+"Orders by the step they wait at."
+type DashboardOrderCounts {
+  "Waiting for payment or the buyer's phone code."
+  pending: Int!
+  "Confirmed: to pack."
+  toPack: Int!
+  "Packed: to ship or to put out for pickup."
+  packed: Int!
+  readyForPickup: Int!
+  "On the way."
+  shipped: Int!
+  deliveryFailed: Int!
+}
+
+type DashboardCustomOrderCounts {
+  "Submitted or changes requested: need a quote."
+  toQuote: Int!
+  "Quoted: waiting for the buyer to approve."
+  waitingForBuyer: Int!
+  "Approved, deposit not paid yet."
+  waitingForDeposit: Int!
+  "Approved and paid: ready to print."
+  toPrint: Int!
+  printing: Int!
+}
+
+"""
+What needs doing now. Ask only for the parts your role may see: each part is refused (FORBIDDEN)
+for other roles.
+"""
+type DashboardSummary {
+  orders: DashboardOrderCounts! @staff(roles: [MANAGER, ORDER_STAFF])
+  "Orders with money to give back."
+  refundDue: Int! @staff(roles: [MANAGER])
+  "Variants in the low-stock list."
+  lowStock: Int! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  customOrders: DashboardCustomOrderCounts! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  "Today's totals (shop day), the same as salesReport for today."
+  today: SalesRow! @staff(roles: [MANAGER])
+  "The session that is live now."
+  liveNow: LiveSession @staff(roles: [MANAGER])
+}
+
+extend type Query {
+  dashboardSummary: DashboardSummary! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+}

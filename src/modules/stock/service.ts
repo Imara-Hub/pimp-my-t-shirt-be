@@ -638,8 +638,36 @@ type LowStockRow = VariantRecord & { available: number; product: ProductRecord }
  */
 export async function listLowStock(rawArgs: unknown): Promise<Connection<VariantView>> {
   const args = parseInput(zPageArgs.strict(), rawArgs);
-  const shopDefault = (await getSettings()).lowStockThreshold;
   const pipeline: PipelineStage[] = [
+    ...(await lowStockStages()),
+    { $match: keysetAfterFilter(LOW_STOCK_SORT, LOW_STOCK_KEY, args.after) },
+    { $sort: { available: 1, _id: 1 } },
+    { $limit: args.first + 1 },
+  ];
+  const rows = await VariantModel.aggregate<LowStockRow>(pipeline);
+  const page = toKeysetConnection(rows, args.first, LOW_STOCK_KEY, (r) => r.available);
+  return {
+    pageInfo: page.pageInfo,
+    edges: page.edges.map(({ cursor, node: { available: _a, product, ...variant } }) => ({
+      cursor,
+      node: { variant, product },
+    })),
+  };
+}
+
+/** How many variants are in the low-stock list. */
+export async function countLowStock(): Promise<number> {
+  const [row] = await VariantModel.aggregate<{ n: number }>([
+    ...(await lowStockStages()),
+    { $count: 'n' },
+  ]);
+  return row?.n ?? 0;
+}
+
+/** The low-stock list's filter: active variants of products not archived, at or under threshold. */
+async function lowStockStages(): Promise<PipelineStage[]> {
+  const shopDefault = (await getSettings()).lowStockThreshold;
+  return [
     { $match: { active: true } },
     { $addFields: { available: { $max: [0, AVAILABLE] } } },
     {
@@ -657,17 +685,5 @@ export async function listLowStock(rawArgs: unknown): Promise<Connection<Variant
     },
     { $unwind: '$product' },
     { $match: { 'product.status': { $ne: ProductStatus.ARCHIVED } } },
-    { $match: keysetAfterFilter(LOW_STOCK_SORT, LOW_STOCK_KEY, args.after) },
-    { $sort: { available: 1, _id: 1 } },
-    { $limit: args.first + 1 },
   ];
-  const rows = await VariantModel.aggregate<LowStockRow>(pipeline);
-  const page = toKeysetConnection(rows, args.first, LOW_STOCK_KEY, (r) => r.available);
-  return {
-    pageInfo: page.pageInfo,
-    edges: page.edges.map(({ cursor, node: { available: _a, product, ...variant } }) => ({
-      cursor,
-      node: { variant, product },
-    })),
-  };
 }

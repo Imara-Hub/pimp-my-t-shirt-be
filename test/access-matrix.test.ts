@@ -593,6 +593,60 @@ const OPERATIONS: Operation[] = [
     roles: [],
     source: '{ devQuoteDelivery(method: PICKUP, subtotal: 1000) { fee } }',
   },
+  // Shop content (storefront banners, featured sections, info pages) and the dashboard home.
+  { field: 'Query.homeBanners', roles: [], source: '{ homeBanners { id } }' },
+  { field: 'Query.homeSections', roles: [], source: '{ homeSections { id } }' },
+  { field: 'Query.infoPage', roles: [], source: '{ infoPage(key: ABOUT) { key } }' },
+  { field: 'Query.infoPages', roles: [], source: '{ infoPages { key } }' },
+  { field: 'Query.contentBanners', roles: ['MANAGER'], source: '{ contentBanners { id } }' },
+  {
+    field: 'Query.contentHomeSections',
+    roles: ['MANAGER'],
+    source: '{ contentHomeSections { id } }',
+  },
+  { field: 'Query.contentInfoPages', roles: ['MANAGER'], source: '{ contentInfoPages { key } }' },
+  {
+    field: 'Mutation.createBanner',
+    roles: ['MANAGER'],
+    source: `mutation { createBanner(input: { title: { sw: "", en: "" }, imageUploadId: "${UNKNOWN_ID}" }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateBanner',
+    roles: ['MANAGER'],
+    source: `mutation { updateBanner(id: "${UNKNOWN_ID}", input: {}) { id } }`,
+  },
+  {
+    field: 'Mutation.deleteBanner',
+    roles: ['MANAGER'],
+    source: `mutation { deleteBanner(id: "${UNKNOWN_ID}") }`,
+  },
+  {
+    field: 'Mutation.createHomeSection',
+    roles: ['MANAGER'],
+    source:
+      'mutation { createHomeSection(input: { title: { sw: "", en: "" }, productIds: [] }) { id } }',
+  },
+  {
+    field: 'Mutation.updateHomeSection',
+    roles: ['MANAGER'],
+    source: `mutation { updateHomeSection(id: "${UNKNOWN_ID}", input: {}) { id } }`,
+  },
+  {
+    field: 'Mutation.deleteHomeSection',
+    roles: ['MANAGER'],
+    source: `mutation { deleteHomeSection(id: "${UNKNOWN_ID}") }`,
+  },
+  {
+    field: 'Mutation.saveInfoPage',
+    roles: ['MANAGER'],
+    source:
+      'mutation { saveInfoPage(key: ABOUT, input: { title: { sw: "", en: "" }, sections: [], published: false }) { key } }',
+  },
+  {
+    field: 'Query.dashboardSummary',
+    roles: ['MANAGER', 'ORDER_STAFF', 'PRINT_OPERATOR'],
+    source: '{ dashboardSummary { lowStock } }',
+  },
 ];
 
 let schema: GraphQLSchema;

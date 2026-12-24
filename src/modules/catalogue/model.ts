@@ -18,6 +18,12 @@ export interface CategoryRecord {
   sortOrder: number;
   /** Products in an inactive category are hidden from the storefront. */
   active: boolean;
+  /** A short line for the category tile and page header. */
+  description: LocalizedText | null;
+  /** The CATEGORY_IMAGE upload in use and the public keys of its WebP versions. */
+  imageUploadId: Types.ObjectId | null;
+  imageKey: string | null;
+  imageThumbnailKey: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -28,6 +34,10 @@ const categorySchema = new Schema<CategoryRecord>(
     slug: { type: String, required: true },
     sortOrder: { type: Number, required: true, default: 0 },
     active: { type: Boolean, required: true, default: true },
+    description: { type: localizedTextSchema, default: null },
+    imageUploadId: { type: Schema.Types.ObjectId, default: null },
+    imageKey: { type: String, default: null },
+    imageThumbnailKey: { type: String, default: null },
   },
   { timestamps: true, versionKey: false },
 );

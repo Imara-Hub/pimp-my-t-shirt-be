@@ -41,6 +41,8 @@ export const ErrorCode = {
   UPLOAD_PROCESSING: 'UPLOAD_PROCESSING',
   /** The upload cannot be used here: not ready, wrong kind, or already used elsewhere. */
   UPLOAD_NOT_USABLE: 'UPLOAD_NOT_USABLE',
+  /** Shop content: the most banners or home sections already exist (`details.max`). */
+  CONTENT_LIMIT_REACHED: 'CONTENT_LIMIT_REACHED',
 
   // Feature 5: catalogue
   /** The slug belongs to another product or category (old slugs stay reserved for their product). */

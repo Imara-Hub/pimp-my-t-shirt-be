@@ -38,7 +38,13 @@ import { zLocalizedText, zMoneyTzs, zObjectId, zPageArgs } from '../../shared/sc
 import { auditSnapshot, recordAudit, recordChange, type Actor } from '../audit/service.js';
 import { inStockProductIds } from '../stock/service.js';
 import { UploadPurpose } from '../uploads/rules.js';
-import { attachUpload, detachUpload, variantKey } from '../uploads/service.js';
+import {
+  attachUpload,
+  detachUpload,
+  imageColumns,
+  replaceImage,
+  variantKey,
+} from '../uploads/service.js';
 import {
   CATEGORY_ENTITY,
   CategoryModel,
@@ -89,6 +95,9 @@ const CreateCategoryInput = z
     name: zLocalizedText(60),
     slug: zSlug.optional(),
     sortOrder: z.number().int().min(0).max(10_000).optional(),
+    description: zLocalizedText(300).nullable().optional(),
+    /** A READY CATEGORY_IMAGE upload; null removes the image. */
+    imageUploadId: zObjectId.nullable().optional(),
   })
   .strict();
 const UpdateCategoryInput = CreateCategoryInput.partial()
@@ -230,8 +239,20 @@ export async function createCategory(actor: Actor, rawInput: unknown): Promise<C
       } else {
         slug = await freeCategorySlug(slugify(input.name.en, 'category'), session);
       }
+      const _id = new Types.ObjectId();
+      const image = await categoryImage(_id, input.imageUploadId ?? null, null, session);
       const [doc] = await CategoryModel.create(
-        [{ name: input.name, slug, sortOrder: input.sortOrder ?? 0, active: true }],
+        [
+          {
+            _id,
+            name: input.name,
+            slug,
+            sortOrder: input.sortOrder ?? 0,
+            active: true,
+            description: input.description ?? null,
+            ...image,
+          },
+        ],
         { session },
       );
       const category = doc!.toObject<CategoryRecord>();
@@ -250,6 +271,25 @@ export async function createCategory(actor: Actor, rawInput: unknown): Promise<C
   );
 }
 
+/** The image fields of a category after setting its image (null removes it). */
+async function categoryImage(
+  categoryId: Types.ObjectId,
+  uploadId: string | null,
+  previous: Types.ObjectId | null,
+  session: ClientSession,
+): Promise<Pick<CategoryRecord, 'imageUploadId' | 'imageKey' | 'imageThumbnailKey'>> {
+  const image = await replaceImage(
+    {
+      uploadId,
+      purpose: UploadPurpose.CATEGORY_IMAGE,
+      owner: { type: CATEGORY_ENTITY, id: categoryId.toHexString() },
+      previous,
+    },
+    session,
+  );
+  return imageColumns('image', image);
+}
+
 /** Renaming keeps the slug unless a new one is given, so links keep working. */
 export async function updateCategory(
   actor: Actor,
@@ -266,9 +306,17 @@ export async function updateCategory(
       if (input.slug && input.slug !== before.slug) {
         await assertCategorySlugFree(input.slug, session, id);
       }
+      const { imageUploadId, ...fields } = input;
+      const set: Record<string, unknown> = { ...fields };
+      if (imageUploadId !== undefined) {
+        Object.assign(
+          set,
+          await categoryImage(id, imageUploadId, before.imageUploadId ?? null, session),
+        );
+      }
       const after = (await CategoryModel.findOneAndUpdate(
         { _id: id },
-        { $set: input },
+        { $set: set },
         { returnDocument: 'after', session },
       ).lean<CategoryRecord>())!;
       await recordChange(

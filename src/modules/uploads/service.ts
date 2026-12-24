@@ -65,7 +65,13 @@ const zFileName = z
 const zSize = z.number().int().min(1);
 
 const RequestImageUploadInput = z.object({
-  purpose: z.enum([UploadPurpose.PRODUCT_PHOTO, UploadPurpose.SHOP_LOGO]),
+  purpose: z.enum([
+    UploadPurpose.PRODUCT_PHOTO,
+    UploadPurpose.SHOP_LOGO,
+    UploadPurpose.CATEGORY_IMAGE,
+    UploadPurpose.BANNER_IMAGE,
+    UploadPurpose.PAGE_IMAGE,
+  ]),
   contentType: z.string().trim().toLowerCase(),
   size: zSize,
   fileName: zFileName,
@@ -531,6 +537,59 @@ export async function detachUpload(
     { $set: { attachedTo: null, attachedAt: null } },
     { session },
   );
+}
+
+/** An image in use, as stored on what uses it: the upload and the public keys of its versions. */
+export interface AttachedImage {
+  uploadId: Types.ObjectId;
+  key: string;
+  thumbnailKey: string;
+}
+
+/**
+ * Sets an image field (a logo, a category image, a banner...): attaches the new READY upload, or
+ * none when `uploadId` is null, and frees the one it replaces. Inside the caller's transaction.
+ * Giving the same upload again keeps it.
+ */
+export async function replaceImage(
+  input: {
+    uploadId: string | null;
+    purpose: UploadPurpose;
+    owner: AttachTarget;
+    previous: Types.ObjectId | null;
+  },
+  session: ClientSession,
+): Promise<AttachedImage | null> {
+  let next: AttachedImage | null = null;
+  if (input.uploadId !== null) {
+    const upload = await attachUpload(
+      { uploadId: input.uploadId, purpose: input.purpose, owner: input.owner },
+      session,
+    );
+    next = {
+      uploadId: upload._id,
+      key: variantKey(upload, 'large')!,
+      thumbnailKey: variantKey(upload, 'thumb')!,
+    };
+  }
+  if (input.previous && input.previous.toHexString() !== input.uploadId) {
+    await detachUpload(input.previous, session);
+  }
+  return next;
+}
+
+/** The stored columns of an image field named `prefix` (logo → logoUploadId, logoKey, ...). */
+export function imageColumns<P extends string>(
+  prefix: P,
+  image: AttachedImage | null,
+): Record<`${P}UploadId`, Types.ObjectId | null> &
+  Record<`${P}Key` | `${P}ThumbnailKey`, string | null> {
+  return {
+    [`${prefix}UploadId`]: image?.uploadId ?? null,
+    [`${prefix}Key`]: image?.key ?? null,
+    [`${prefix}ThumbnailKey`]: image?.thumbnailKey ?? null,
+  } as Record<`${P}UploadId`, Types.ObjectId | null> &
+    Record<`${P}Key` | `${P}ThumbnailKey`, string | null>;
 }
 
 /** Public bucket key of an image upload's `large` or `thumb` version. */

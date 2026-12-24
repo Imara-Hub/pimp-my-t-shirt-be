@@ -567,9 +567,14 @@ export async function openLiveLink(rawCode: unknown, meta: RequestMeta): Promise
   return linkOf({ ...s, visits: s.visits + 1 });
 }
 
+/** The session that is live now, or null. */
+export function liveSessionNow(): Promise<LiveSessionRecord | null> {
+  return LiveSessionModel.findOne(liveNowFilter(new Date())).lean<LiveSessionRecord>();
+}
+
 /** The session that is live now, for the permanent `/live` page; null when none is. */
 export async function currentLive(): Promise<LiveLink | null> {
-  const s = await LiveSessionModel.findOne(liveNowFilter(new Date())).lean<LiveSessionRecord>();
+  const s = await liveSessionNow();
   return s ? linkOf(s) : null;
 }
 

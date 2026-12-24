@@ -3,6 +3,12 @@ enum ImageUploadPurpose {
   PRODUCT_PHOTO
   "OWNER only."
   SHOP_LOGO
+  "A category's image (OWNER, MANAGER)."
+  CATEGORY_IMAGE
+  "A home page banner, desktop or phone version (OWNER, MANAGER)."
+  BANNER_IMAGE
+  "An info page's image, such as the size guide (OWNER, MANAGER)."
+  PAGE_IMAGE
 }
 
 enum UploadStatus {
