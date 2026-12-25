@@ -220,50 +220,34 @@ export function shirtPhoto(o: ShirtOptions): Promise<Buffer> {
   return png(wrap(1200, 1200, `<g transform="translate(100 100)">${shirtSvg(o)}</g>`, background));
 }
 
-/** A wide home banner (2400 x 900) or a phone banner (1080 x 1350) with shirts and a headline. */
+/**
+ * A wide home banner (2400 x 900) or a phone banner (1080 x 1350): shirts on a background, with
+ * room left for the title and button the shop writes over it (on the left, or at the bottom on
+ * phones). No text in the picture: the shop shows the banner's own title in the buyer's language.
+ */
 export function bannerPhoto(o: {
-  headline: string;
-  sub: string;
   background: string;
   shirts: ShirtOptions[];
   phone?: boolean;
 }): Promise<Buffer> {
-  const light = lightness(o.background) > 0.6;
-  const ink = light ? '#111111' : '#ffffff';
   if (o.phone) {
     const shirts = o.shirts
       .slice(0, 2)
       .map(
         (s, i) =>
-          `<g transform="translate(${60 + i * 480} ${620 - i * 40}) scale(0.5)">${shirtSvg(s)}</g>`,
+          `<g transform="translate(${60 + i * 480} ${120 + i * 60}) scale(0.5)">${shirtSvg(s)}</g>`,
       )
       .join('');
-    return png(
-      wrap(
-        1080,
-        1350,
-        `${text(540, 260, 96, ink, o.headline, '', 960)}${text(540, 350, 44, ink, o.sub, 'opacity="0.8"', 960)}${shirts}`,
-        o.background,
-      ),
-    );
+    return png(wrap(1080, 1350, shirts, o.background));
   }
   const shirts = o.shirts
     .slice(0, 3)
     .map(
       (s, i) =>
-        `<g transform="translate(${1080 + i * 360} ${140 + (i % 2) * 70}) scale(0.58)">${shirtSvg(s)}</g>`,
+        `<g transform="translate(${1180 + i * 360} ${140 + (i % 2) * 70}) scale(0.58)">${shirtSvg(s)}</g>`,
     )
     .join('');
-  return png(
-    wrap(
-      2400,
-      900,
-      `<text x="140" y="400" font-family="${FONT}" font-weight="900" font-size="120" fill="${ink}">${esc(o.headline)}</text>
-       <text x="140" y="500" font-family="${FONT}" font-size="54" fill="${ink}" opacity="0.8">${esc(o.sub)}</text>
-       ${shirts}`,
-      o.background,
-    ),
-  );
+  return png(wrap(2400, 900, shirts, o.background));
 }
 
 /** A category tile (1200 x 800): a few shirts of the category. */

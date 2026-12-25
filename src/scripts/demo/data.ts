@@ -4,7 +4,6 @@ import type { DesignKey } from './images.js';
 
 export type Size = 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'XXXL';
 export const ADULT_SIZES: Size[] = ['S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
-export const KIDS_SIZES: Size[] = ['S', 'M', 'L'];
 export const OVERSIZED_SIZES: Size[] = ['M', 'L', 'XL', 'XXL', 'XXXL'];
 
 export interface DemoColour {
@@ -40,7 +39,7 @@ export const COLOURS: Record<string, DemoColour> = Object.fromEntries(
   ).map(([key, sw, en, family, hex]) => [key, { key, sw, en, family, hex }]),
 );
 
-export type CategoryKey = 'PLAIN' | 'PRINTED' | 'OVERSIZED' | 'LONG' | 'KIDS' | 'HOLIDAY';
+export type CategoryKey = 'PLAIN' | 'PRINTED' | 'OVERSIZED' | 'LONG' | 'HOLIDAY';
 
 export interface DemoCategory {
   key: CategoryKey;
@@ -88,15 +87,6 @@ export const CATEGORIES: DemoCategory[] = [
     descriptionSw: 'Kwa jioni zenye baridi na safari.',
     descriptionEn: 'For cool evenings and travel.',
     background: '#ede7f6',
-    active: true,
-  },
-  {
-    key: 'KIDS',
-    sw: 'Watoto',
-    en: 'Kids',
-    descriptionSw: 'Fulana za watoto, laini na imara.',
-    descriptionEn: 'Soft, tough tees for kids.',
-    background: '#fce4ec',
     active: true,
   },
   {
@@ -325,45 +315,6 @@ export const PRODUCTS: DemoProduct[] = [
     en: 'Swahili Coast Long Sleeve',
     category: 'LONG',
     long: true,
-  }),
-  // Kids.
-  plain(
-    'Fulana ya Mtoto',
-    'Kids Classic Tee',
-    10_000,
-    ['white', 'red', 'royal', 'yellow', 'pink'],
-    {
-      category: 'KIDS',
-      sizes: KIDS_SIZES,
-    },
-  ),
-  plain('Fulana ya Mtoto Rangi', 'Kids Bright Tee', 11_000, ['orange', 'green', 'sky', 'purple'], {
-    category: 'KIDS',
-    sizes: KIDS_SIZES,
-  }),
-  printed('SIMBA', 15_000, ['yellow', 'orange', 'sky'], {
-    sw: 'Simba Mdogo',
-    en: 'Little Simba Tee',
-    category: 'KIDS',
-    sizes: KIDS_SIZES,
-  }),
-  printed('TINGA_TINGA', 15_000, ['white', 'pink', 'green'], {
-    sw: 'Tinga Tinga ya Mtoto',
-    en: 'Kids Tinga Tinga Tee',
-    category: 'KIDS',
-    sizes: KIDS_SIZES,
-  }),
-  printed('HAKUNA_MATATA', 14_000, ['sky', 'white'], {
-    sw: 'Hakuna Matata ya Mtoto',
-    en: 'Kids Hakuna Matata Tee',
-    category: 'KIDS',
-    sizes: KIDS_SIZES,
-  }),
-  printed('POLE_POLE', 14_000, ['mustard', 'pink'], {
-    sw: 'Pole Pole ya Mtoto',
-    en: 'Kids Pole Pole Tee',
-    category: 'KIDS',
-    sizes: KIDS_SIZES,
   }),
   // Not on sale: drafts and archived (the dashboard shows them, the shop does not).
   printed('SIMBA', 36_000, ['red', 'white'], {

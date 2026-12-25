@@ -301,7 +301,7 @@ function shirtOf(
   };
 }
 
-/** The products to make: all of them, or an even spread of `limit` (plain, printed, kids...). */
+/** The products to make: all of them, or an even spread of `limit` (plain, printed, oversized...). */
 function productDefs(limit?: number): DemoProduct[] {
   const forSale = PRODUCTS.filter((p) => !p.status);
   if (!limit || limit >= forSale.length) return PRODUCTS;
@@ -435,7 +435,7 @@ async function seedContent(
       title: text('Mpya wiki hii', 'New this week'),
       body: text('Fulana mpya za kuchapishwa zimefika.', 'New printed tees just arrived.'),
       button: text('Angalia', 'Shop now'),
-      link: '/products?category=printed',
+      link: '/c/printed-t-shirts',
       background: '#111111',
       shirts: [
         { hex: '#f9c80e', design: 'SIMBA' as DesignKey },
@@ -450,7 +450,7 @@ async function seedContent(
       title: text('Fulana za kawaida kuanzia 12,000', 'Plain tees from 12,000'),
       body: text('Rangi 18, saizi S hadi 3XL.', '18 colours, sizes S to 3XL.'),
       button: text('Chagua rangi', 'Pick a colour'),
-      link: '/products?category=plain',
+      link: '/c/plain-t-shirts',
       background: '#eef2f6',
       shirts: [{ hex: '#1a2a5a' }, { hex: '#2e7d32' }, { hex: '#ef6c00' }],
       active: true,
@@ -499,8 +499,6 @@ async function seedContent(
       actor,
       'BANNER_IMAGE',
       await bannerPhoto({
-        headline: b.title.sw.toUpperCase(),
-        sub: b.body.sw,
         background: b.background,
         shirts: b.shirts,
       }),
@@ -512,8 +510,6 @@ async function seedContent(
             actor,
             'BANNER_IMAGE',
             await bannerPhoto({
-              headline: b.title.sw.toUpperCase(),
-              sub: b.body.sw,
               background: b.background,
               shirts: b.shirts,
               phone: true,
@@ -544,10 +540,6 @@ async function seedContent(
       list: forSale.filter((p) => ['PRINTED', 'PLAIN'].includes(p.def.category)).slice(0, 8),
     },
     { title: text('Ofa', 'On sale'), list: forSale.filter((p) => p.def.compareAtPrice) },
-    {
-      title: text('Kwa watoto', 'For kids'),
-      list: forSale.filter((p) => p.def.category === 'KIDS'),
-    },
   ];
   for (const [i, s] of sections.entries()) {
     // One draft in "New arrivals": staff see it marked "not shown", the shop leaves it out.
@@ -1217,9 +1209,7 @@ async function seedCustomOrders(
   staff: Staff,
   skipped: Record<string, number>,
 ): Promise<number> {
-  const blanks = products.filter(
-    (p) => !p.def.status && !p.def.design && p.def.category !== 'KIDS',
-  );
+  const blanks = products.filter((p) => !p.def.status && !p.def.design);
   const designs: DesignKey[] = [
     'KILIMANJARO',
     'SIMBA',
