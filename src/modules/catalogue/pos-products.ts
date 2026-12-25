@@ -15,7 +15,7 @@ import {
   SYSTEM_ACTOR,
   type Actor,
 } from '../audit/service.js';
-import { applyPosStock } from '../stock/service.js';
+import { applyPosNumbers } from '../stock/service.js';
 import {
   CategoryModel,
   PRODUCT_ENTITY,
@@ -55,6 +55,7 @@ export interface PosVariantData {
   size: Size;
   onHand: number;
   reserved: number;
+  stockVersion: number;
 }
 
 /** What one product's sync did, for the sync's summary. */
@@ -97,23 +98,18 @@ export async function applyPosProduct(
   }
 
   product = await addPosColours(product, variants, session);
-  const byPosId = new Map(variants.map((v) => [v.id, v]));
   const own = await VariantModel.find(
     { productId: product._id, posVariantId: { $ne: null } },
-    null,
-    {
-      session,
-    },
-  ).lean<VariantRecord[]>();
+    { posVariantId: 1 },
+    { session },
+  ).lean<Pick<VariantRecord, 'posVariantId'>[]>();
   const known = new Set(own.map((v) => v.posVariantId));
-  for (const variant of own) {
-    const change = byPosId.get(variant.posVariantId!);
-    if (change) await applyPosStock(variant, change, session);
-  }
   for (const v of variants) {
     if (known.has(v.id)) continue;
-    await addVariant(product, colourOf(product, v.colourKey), v.size, v.sku, v, v, session);
+    await addVariant(product, colourOf(product, v.colourKey), v.size, v.sku, v, session);
   }
+  // The new numbers, on the plain shirt and every design printed on it (newer versions only).
+  for (const v of variants) await applyPosNumbers(v, session);
   product = await refreshSummary(product._id, session);
   await followPosVisibility(product, session);
 
@@ -121,7 +117,7 @@ export async function applyPosProduct(
     session,
   }).lean<ProductRecord[]>();
   for (const design of designs) {
-    await mirrorBase(design, product, byPosId, session);
+    await mirrorBase(design, product, session);
   }
   return { created, skipped: false };
 }
@@ -269,14 +265,16 @@ function colourOf(product: ProductRecord, posColourKey: string): ProductColourRe
   return colour;
 }
 
-/** A new size and colour selling a POS variant, its stock taken from the POS (a POS_SYNC movement). */
+/**
+ * A new size and colour selling a POS variant, with no stock until the POS's numbers are copied onto
+ * it (applyPosNumbers, a POS_SYNC movement).
+ */
 async function addVariant(
   product: ProductRecord,
   colour: ProductColourRecord,
   size: Size,
   sku: string,
   link: { id: string; sku: string },
-  stock: { onHand: number; reserved: number },
   session: ClientSession,
 ): Promise<void> {
   const [doc] = await VariantModel.create(
@@ -307,7 +305,6 @@ async function addVariant(
     },
     session,
   );
-  await applyPosStock(variant, stock, session);
 }
 
 /**
@@ -347,7 +344,6 @@ async function followPosVisibility(product: ProductRecord, session: ClientSessio
 async function mirrorBase(
   before: ProductRecord,
   base: ProductRecord,
-  changes: ReadonlyMap<string, { onHand: number; reserved: number }>,
   session: ClientSession,
 ): Promise<ProductRecord> {
   const set: Record<string, unknown> = {};
@@ -373,13 +369,11 @@ async function mirrorBase(
     session,
   );
 
-  const own = await VariantModel.find({ productId: design._id }, null, { session }).lean<
-    VariantRecord[]
-  >();
-  for (const variant of own) {
-    const change = variant.posVariantId ? changes.get(variant.posVariantId) : undefined;
-    if (change) await applyPosStock(variant, change, session);
-  }
+  const own = await VariantModel.find(
+    { productId: design._id },
+    { posVariantId: 1 },
+    { session },
+  ).lean<Pick<VariantRecord, 'posVariantId'>[]>();
   const known = new Set(own.map((v) => v.posVariantId));
   const baseVariants = await VariantModel.find(
     { productId: base._id, posVariantId: { $ne: null } },
@@ -396,8 +390,16 @@ async function mirrorBase(
       plain.size,
       `${plain.posSku ?? plain.sku}-${designCode(design._id)}`,
       { id: plain.posVariantId!, sku: plain.posSku ?? plain.sku },
-      // The POS numbers last seen for the plain shirt.
-      { onHand: plain.posOnHand ?? 0, reserved: plain.posReserved ?? 0 },
+      session,
+    );
+    // The same POS stock as the plain shirt: its numbers, as last copied.
+    await applyPosNumbers(
+      {
+        id: plain.posVariantId!,
+        onHand: plain.onHand,
+        reserved: plain.reserved,
+        stockVersion: plain.posStockVersion ?? 0,
+      },
       session,
     );
   }
@@ -500,6 +502,6 @@ export async function createPrintedProduct(
       },
       session,
     );
-    return mirrorBase(created, base, new Map(), session);
+    return mirrorBase(created, base, session);
   });
 }

@@ -25,12 +25,37 @@ export interface FakePosVariant {
   size: string;
   onHand: number;
   reserved: number;
+  /** Goes up with every stock change, as in the POS. */
+  stockVersion: number;
   updatedAt: Date;
 }
 
+export interface FakePosHold {
+  requestId: string;
+  reference: string;
+  status: 'HELD' | 'CONFIRMED' | 'SOLD' | 'RELEASED';
+  lines: { sku: string; quantity: number; returned: number }[];
+  returnIds: string[];
+  holdMinutes: number;
+}
+
+interface GqlBody {
+  query?: string;
+  variables?: Record<string, unknown> & { since?: string | null };
+}
+
+const refusal = (code: string, message: string, extensions: Record<string, unknown> = {}) => ({
+  data: null,
+  errors: [{ message, extensions: { code, ...extensions } }],
+});
+
 /**
- * A stand-in for the POS's onlineCatalogue over real HTTP: it checks the online shop's key, answers
- * with what changed since `since` (by updatedAt), and can be switched off or made to answer badly.
+ * A stand-in for the POS's online link over real HTTP: it checks the online shop's key, answers
+ * onlineCatalogue with what changed since `since` (by updatedAt), and keeps holds for online orders
+ * (onlineHold / Confirm / Sell / Release / Return) with the POS's rules: all lines or none, repeats
+ * return the first answer, every stock change raises the variant's stockVersion. Each request is
+ * handled whole before the next (one Node thread), so holds are atomic like the POS's transactions.
+ * It can be switched off or made to answer badly.
  */
 export class FakePos {
   products: FakePosProduct[] = [];
@@ -38,7 +63,8 @@ export class FakePos {
   /** 'up' answers; 'down' closes the connection; 'bad' answers with the wrong shape. */
   mode: 'up' | 'down' | 'bad' = 'up';
   /** The `since` of each request, and its key header. */
-  requests: { since: string | null; key: string | undefined }[] = [];
+  requests: { since: string | null; key: string | undefined; op: string }[] = [];
+  holds = new Map<string, FakePosHold>();
   private server: Server | null = null;
   private clock = Date.now() - 60 * 60_000;
   url = '';
@@ -73,6 +99,7 @@ export class FakePos {
       size: 'M',
       onHand: 10,
       reserved: 0,
+      stockVersion: 1,
       ...v,
       updatedAt: this.tick(),
     };
@@ -111,12 +138,153 @@ export class FakePos {
     }
   }
 
-  /** Changes a product or variant as the POS would (its updatedAt moves on). */
+  /** Changes a product or variant as the POS would (its updatedAt, and a variant's stockVersion, move on). */
   change(id: string, fields: Record<string, unknown>): void {
-    for (const list of [this.products, this.variants] as { id: string; updatedAt: Date }[][]) {
-      const item = list.find((x) => x.id === id);
-      if (item) Object.assign(item, fields, { updatedAt: this.tick() });
+    const product = this.products.find((x) => x.id === id);
+    if (product) Object.assign(product, fields, { updatedAt: this.tick() });
+    const variant = this.variants.find((x) => x.id === id);
+    if (variant) {
+      Object.assign(variant, fields, { updatedAt: this.tick() });
+      if ('onHand' in fields || 'reserved' in fields) variant.stockVersion++;
     }
+  }
+
+  /** The till sells `quantity` of `sku` if that many are free (true), as the POS's own sale would. */
+  tillSale(sku: string, quantity: number): boolean {
+    const v = this.bySku(sku);
+    if (!v || v.onHand - v.reserved < quantity) return false;
+    this.move(v, -quantity, 0);
+    return true;
+  }
+
+  bySku(sku: string): FakePosVariant | undefined {
+    return this.variants.find((v) => v.sku === sku);
+  }
+
+  private move(v: FakePosVariant, onHand: number, reserved: number): void {
+    v.onHand += onHand;
+    v.reserved += reserved;
+    v.stockVersion++;
+    v.updatedAt = this.tick();
+  }
+
+  private holdAnswer(hold: FakePosHold) {
+    return {
+      requestId: hold.requestId,
+      status: hold.status,
+      lines: hold.lines.map(({ sku, quantity }) => ({ sku, quantity })),
+      variants: hold.lines
+        .map((l) => this.bySku(l.sku)!)
+        .map(({ id, sku, onHand, reserved, stockVersion }) => ({
+          id,
+          sku,
+          onHand,
+          reserved,
+          stockVersion,
+        })),
+    };
+  }
+
+  /** Takes the lines (all or none); null when one is short (with the refusal). */
+  private take(lines: { sku: string; quantity: number }[]): ReturnType<typeof refusal> | null {
+    for (const l of lines) {
+      const v = this.bySku(l.sku);
+      if (!v) return refusal('NOT_FOUND', `Stock item ${l.sku} not found`);
+      const product = this.products.find((p) => p.id === v.productId);
+      if (!product?.active || v.onHand - v.reserved < l.quantity) {
+        return refusal(
+          'INSUFFICIENT_STOCK',
+          `Only ${v.onHand - v.reserved} of ${l.sku} available`,
+          {
+            sku: l.sku,
+            available: v.onHand - v.reserved,
+          },
+        );
+      }
+    }
+    for (const l of lines) this.move(this.bySku(l.sku)!, 0, l.quantity);
+    return null;
+  }
+
+  private holdOp(body: GqlBody): unknown {
+    const q = body.query ?? '';
+    const vars = body.variables ?? {};
+    const op = /online(Hold|Confirm|Sell|Release|Return)\b/.exec(q)?.[0] ?? '';
+    const answer = (field: string, hold: FakePosHold | null) => ({
+      data: { [field]: hold ? this.holdAnswer(hold) : null },
+    });
+    if (op === 'onlineHold') {
+      const input = vars.input as {
+        requestId: string;
+        reference: string;
+        lines: { sku: string; quantity: number }[];
+        holdMinutes: number;
+      };
+      const merged = new Map<string, number>();
+      for (const l of input.lines) merged.set(l.sku, (merged.get(l.sku) ?? 0) + l.quantity);
+      const lines = [...merged].map(([sku, quantity]) => ({ sku, quantity }));
+      const earlier = this.holds.get(input.requestId);
+      if (earlier) return answer(op, earlier);
+      const refused = this.take(lines);
+      if (refused) return refused;
+      const hold: FakePosHold = {
+        requestId: input.requestId,
+        reference: input.reference,
+        status: 'HELD',
+        lines: lines.map((l) => ({ ...l, returned: 0 })),
+        returnIds: [],
+        holdMinutes: input.holdMinutes,
+      };
+      this.holds.set(hold.requestId, hold);
+      return answer(op, hold);
+    }
+    const requestId = (
+      op === 'onlineReturn' ? (vars.input as { requestId: string }).requestId : vars.id
+    ) as string;
+    const hold = this.holds.get(requestId) ?? null;
+    if (op === 'onlineRelease') {
+      if (hold && (hold.status === 'HELD' || hold.status === 'CONFIRMED')) {
+        for (const l of hold.lines) this.move(this.bySku(l.sku)!, 0, -l.quantity);
+        hold.status = 'RELEASED';
+      } else if (hold?.status === 'SOLD') {
+        return refusal('BAD_USER_INPUT', `${hold.reference} was already sold`);
+      }
+      return answer(op, hold);
+    }
+    if (!hold) return refusal('NOT_FOUND', 'Online hold not found');
+    if (op === 'onlineConfirm') {
+      if (hold.status === 'RELEASED') {
+        const refused = this.take(hold.lines);
+        if (refused) return refused;
+      }
+      if (hold.status !== 'SOLD') hold.status = 'CONFIRMED';
+      return answer(op, hold);
+    }
+    if (op === 'onlineSell') {
+      if (hold.status === 'RELEASED') return refusal('BAD_USER_INPUT', 'released');
+      if (hold.status !== 'SOLD') {
+        for (const l of hold.lines) this.move(this.bySku(l.sku)!, -l.quantity, -l.quantity);
+        hold.status = 'SOLD';
+      }
+      return answer(op, hold);
+    }
+    if (op === 'onlineReturn') {
+      const input = vars.input as { returnId: string; lines: { sku: string; quantity: number }[] };
+      if (hold.returnIds.includes(input.returnId)) return answer(op, hold);
+      if (hold.status !== 'SOLD') return refusal('BAD_USER_INPUT', 'not sold');
+      for (const r of input.lines) {
+        const line = hold.lines.find((l) => l.sku === r.sku);
+        if (!line || line.returned + r.quantity > line.quantity)
+          return refusal('BAD_USER_INPUT', 'too many');
+      }
+      for (const r of input.lines) {
+        hold.lines.find((l) => l.sku === r.sku)!.returned += r.quantity;
+        this.move(this.bySku(r.sku)!, r.quantity, 0);
+      }
+      hold.returnIds.push(input.returnId);
+      return answer(op, hold);
+    }
+    return refusal('BAD_USER_INPUT', 'unknown operation');
   }
 
   async start(): Promise<void> {
@@ -129,9 +297,10 @@ export class FakePos {
           return;
         }
         const key = req.headers['x-online-shop-key'] as string | undefined;
-        const body = JSON.parse(raw || '{}') as { variables?: { since?: string | null } };
+        const body = JSON.parse(raw || '{}') as GqlBody;
         const since = body.variables?.since ?? null;
-        this.requests.push({ since, key });
+        const op = /online\w+/.exec(body.query ?? '')?.[0] ?? '';
+        this.requests.push({ since, key, op });
         res.setHeader('content-type', 'application/json');
         if (key !== FAKE_POS_KEY) {
           res.end(
@@ -149,6 +318,10 @@ export class FakePos {
         }
         if (this.mode === 'bad') {
           res.end(JSON.stringify({ data: { onlineCatalogue: { products: 'nope' } } }));
+          return;
+        }
+        if (op !== 'onlineCatalogue') {
+          res.end(JSON.stringify(this.holdOp(body)));
           return;
         }
         const until = new Date(this.clock + 500);
@@ -181,6 +354,7 @@ export class FakePos {
     this.products = [];
     this.variants = [];
     this.requests = [];
+    this.holds.clear();
     this.mode = 'up';
   }
 }

@@ -72,12 +72,13 @@ describe('yarn seed:demo with the POS connected', () => {
     expect(others).toBe(0);
   });
 
-  it('places orders from the POS stock and keeps the stock rules', async () => {
-    expect(summary.orders).toBeGreaterThan(10);
-    expect(await OrderModel.countDocuments()).toBeGreaterThan(10);
-    for (const v of await VariantModel.find().lean()) {
-      expect(v.reserved).toBeGreaterThanOrEqual(0);
-      expect(v.onHand).toBeGreaterThanOrEqual(v.reserved);
+  it('places no orders: they would hold and sell stock in the POS', async () => {
+    expect(summary).toMatchObject({ orders: 0, liveOrders: 0, customOrders: 0 });
+    expect(await OrderModel.countDocuments()).toBe(0);
+    expect(pos.holds.size).toBe(0);
+    for (const v of await VariantModel.find({ posVariantId: { $ne: null } }).lean()) {
+      const inPos = pos.variants.find((p) => p.id === v.posVariantId)!;
+      expect([v.onHand, v.reserved]).toEqual([inPos.onHand, inPos.reserved]);
     }
   });
 });

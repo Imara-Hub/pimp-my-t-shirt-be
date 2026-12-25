@@ -285,9 +285,11 @@ export interface VariantRecord {
    */
   posVariantId?: string | null;
   posSku?: string | null;
-  /** The POS onHand and reserved at the last sync: the sync applies only what changed in the POS. */
-  posOnHand?: number | null;
-  posReserved?: number | null;
+  /**
+   * The POS's stockVersion of the numbers copied here: numbers with a lower or equal version (an
+   * older answer arriving late) are ignored.
+   */
+  posStockVersion?: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -307,8 +309,7 @@ const variantSchema = new Schema<VariantRecord>(
     lowStockThreshold: { type: Number, default: null, min: 0 },
     posVariantId: { type: String, default: null },
     posSku: { type: String, default: null },
-    posOnHand: { type: Number, default: null },
-    posReserved: { type: Number, default: null },
+    posStockVersion: { type: Number, default: null },
   },
   { timestamps: true, versionKey: false },
 );

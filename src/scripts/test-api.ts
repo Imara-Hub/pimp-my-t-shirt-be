@@ -6,8 +6,8 @@
  * - the server gets that URI explicitly (your .env is not loaded), and the run refuses any
  *   non-local host or a database name that does not end in `_test`.
  *
- * The POS folder needs the catalogue to come from a POS, which every other folder does not (they
- * make products by hand). So it runs afterwards on a second server, with its own fresh database,
+ * The POS folders (catalogue and checkout) need the catalogue to come from a POS, which every other
+ * folder does not (they make products by hand). So they run afterwards on a second server, with its own fresh database,
  * connected to a fake POS on this computer. The real POS is never called.
  */
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -20,8 +20,8 @@ import { freePort, ROOT, seedTestDb, startTestApi, startTestDb } from './test-se
 
 const DB_NAME = 'pimp_api_test';
 const POS_DB_NAME = 'pimp_api_pos_test';
-/** The folder that runs against the fake POS. */
-const POS_FOLDER = '21 POS catalogue';
+/** The folders that run against the fake POS (in this order). */
+const POS_FOLDERS = ['21 POS catalogue', '22 POS checkout'];
 const COLLECTION = join(ROOT, 'postman', 'pimp-my-t-shirt.postman_collection.json');
 const ENVIRONMENT = join(ROOT, 'postman', 'local.postman_environment.example.json');
 
@@ -150,7 +150,7 @@ async function runPosFolder(): Promise<boolean> {
         POS_API_KEY: FAKE_POS_KEY,
       },
     });
-    return await runNewman(api.baseUrl, [POS_FOLDER]);
+    return await runNewman(api.baseUrl, POS_FOLDERS);
   } finally {
     if (api?.isAlive()) api.process.kill();
     await db.stop();
@@ -183,10 +183,10 @@ async function main(): Promise<number> {
     log('server is healthy, running the Postman collection');
     const passed = await runNewman(
       api.baseUrl,
-      folderNames().filter((f) => f !== POS_FOLDER),
+      folderNames().filter((f) => !POS_FOLDERS.includes(f)),
     );
     api.process.kill();
-    log(`running "${POS_FOLDER}"`);
+    log(`running ${POS_FOLDERS.map((f) => `"${f}"`).join(' and ')} against a fake POS`);
     const posPassed = await runPosFolder();
     const all = passed && posPassed;
     log(all ? 'all Postman requests passed' : 'some Postman requests FAILED');

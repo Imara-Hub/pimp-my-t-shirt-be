@@ -1519,7 +1519,11 @@ export async function seedDemo(owner: StaffActor, opts: DemoOptions): Promise<De
       weights.map((w, d) => [d, w] as const),
       ([, w]) => w,
     )[0];
-  const days = Array.from({ length: opts.orders }, dayOf).sort((a, b) => b - a);
+  // With the POS connected the stock is the POS's: demo orders would hold and sell real shirts
+  // there, so the demo then builds the catalogue and content only.
+  const withOrders = !posConnected();
+  if (!withOrders) opts.log('POS connected: no demo orders (they would hold and sell POS stock)');
+  const days = withOrders ? Array.from({ length: opts.orders }, dayOf).sort((a, b) => b - a) : [];
   let placed = 0;
   const usedWelcome = new Set<string>();
   for (const [i, daysAgo] of days.entries()) {
@@ -1558,10 +1562,14 @@ export async function seedDemo(owner: StaffActor, opts: DemoOptions): Promise<De
     if (fate !== 'PENDING') await moveOrderTo(order, timeOnDay(daysAgo));
   }
 
-  opts.log('TikTok live sessions');
-  const liveOrders = await seedLive(products, allVariants, buyers, zones, opts, staff, skipped);
-  opts.log('custom orders');
-  const customOrders = await seedCustomOrders(products, buyers, zones, opts, staff, skipped);
+  let liveOrders = 0;
+  let customOrders = 0;
+  if (withOrders) {
+    opts.log('TikTok live sessions');
+    liveOrders = await seedLive(products, allVariants, buyers, zones, opts, staff, skipped);
+    opts.log('custom orders');
+    customOrders = await seedCustomOrders(products, buyers, zones, opts, staff, skipped);
+  }
 
   opts.log('finishing: customers, messages, carts');
   // Each customer's first and last order from the (moved) orders.

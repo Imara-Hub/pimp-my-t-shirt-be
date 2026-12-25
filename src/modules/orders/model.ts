@@ -369,3 +369,25 @@ orderSchema.index(
 
 export const OrderModel = mongoose.model<OrderRecord>('Order', orderSchema, 'orders');
 export const ORDER_ENTITY = 'Order';
+
+/**
+ * A checkout in progress for one clientRequestId (POS mode: the POS hold is taken before the order
+ * transaction, so a repeat must wait for the first attempt instead of taking stock again). Deleted
+ * when the attempt ends; one left by a crashed server is taken over after CHECKOUT_CLAIM_MS.
+ */
+export interface CheckoutClaimRecord {
+  _id: string; // the clientRequestId
+  at: Date;
+}
+const checkoutClaimSchema = new Schema<CheckoutClaimRecord>(
+  { _id: { type: String, required: true }, at: { type: Date, required: true } },
+  { versionKey: false },
+);
+checkoutClaimSchema.index({ at: 1 }, { expireAfterSeconds: 3600 });
+export const CheckoutClaimModel = mongoose.model<CheckoutClaimRecord>(
+  'CheckoutClaim',
+  checkoutClaimSchema,
+  'checkout_claims',
+);
+/** A checkout takes at most the POS answer (15 s) and a transaction; older claims are stale. */
+export const CHECKOUT_CLAIM_MS = 60_000;

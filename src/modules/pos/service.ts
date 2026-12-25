@@ -11,7 +11,12 @@ import {
   type PosVariantData,
 } from '../catalogue/pos-products.js';
 import { fetchPosCatalogue, PosUnavailableError, type PosCatalogue } from './client.js';
-import { PosSyncStateModel, type PosSyncStateRecord } from './model.js';
+import {
+  PosCallModel,
+  PosCallStatus,
+  PosSyncStateModel,
+  type PosSyncStateRecord,
+} from './model.js';
 
 const STATE_ID = 'catalogue';
 /** A server holds the sync this long at most (a crashed one frees it then). */
@@ -171,12 +176,16 @@ export interface PosSyncStatus {
   lastAttemptAt: Date | null;
   lastError: string | null;
   linkedProducts: number;
+  pendingCalls: number;
+  failedCalls: number;
 }
 
 export async function posSyncStatus(): Promise<PosSyncStatus> {
-  const [state, linkedProducts] = await Promise.all([
+  const [state, linkedProducts, pendingCalls, failedCalls] = await Promise.all([
     PosSyncStateModel.findById(STATE_ID).lean<PosSyncStateRecord>(),
     ProductModel.countDocuments({ 'pos.productId': { $type: 'string' } }),
+    PosCallModel.countDocuments({ status: PosCallStatus.PENDING }),
+    PosCallModel.countDocuments({ status: PosCallStatus.FAILED }),
   ]);
   return {
     connected: posConnected(),
@@ -184,6 +193,8 @@ export async function posSyncStatus(): Promise<PosSyncStatus> {
     lastAttemptAt: state?.lastAttemptAt ?? null,
     lastError: state?.lastError ?? null,
     linkedProducts,
+    pendingCalls,
+    failedCalls,
   };
 }
 

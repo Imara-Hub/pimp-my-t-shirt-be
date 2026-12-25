@@ -11,6 +11,8 @@ import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { sha256Hex } from '../../lib/secret-token.js';
 import { assertTransition, statusesLeadingTo } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
+import type { PosHoldAnswer } from '../pos/client.js';
+import { withPosHold } from '../pos/holds.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { PaymentMethod } from '../../shared/cart.js';
 import { DeliveryMethod } from '../../shared/delivery.js';
@@ -51,7 +53,13 @@ import { getSettings } from '../settings/service.js';
 import type { ReservationRecord } from '../stock/model.js';
 import { confirmReservation, onHoldExpired, reserveStock } from '../stock/service.js';
 import { orderMoved, orderMoving } from './hooks.js';
-import { OrderModel, type OrderLineRecord, type OrderRecord } from './model.js';
+import {
+  CHECKOUT_CLAIM_MS,
+  CheckoutClaimModel,
+  OrderModel,
+  type OrderLineRecord,
+  type OrderRecord,
+} from './model.js';
 
 /** Who is calling, for the per-IP limits. */
 export type OrderMeta = RequestMeta;
@@ -135,6 +143,36 @@ async function repeatOf(clientRequestId: string, cartToken: string): Promise<Ord
   return order;
 }
 
+/**
+ * Claims the checkout of `clientRequestId` (null: this request goes ahead). While another request
+ * holds it, waits for that one: its order is returned when it makes one, and the claim is taken over
+ * when it ends without one (it failed) or is stale (its server stopped).
+ */
+async function claimCheckout(
+  clientRequestId: string,
+  cartToken: string,
+): Promise<OrderRecord | null> {
+  const deadline = Date.now() + CHECKOUT_CLAIM_MS;
+  for (;;) {
+    try {
+      await CheckoutClaimModel.create({ _id: clientRequestId, at: new Date() });
+      return null;
+    } catch (err) {
+      if (!duplicateKeyOn(err)) throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const order = await repeatOf(clientRequestId, cartToken);
+    if (order) return order;
+    if (Date.now() > deadline) {
+      throw new AppError(ErrorCode.BAD_REQUEST, 'This checkout is still being placed: try again');
+    }
+    await CheckoutClaimModel.deleteOne({
+      _id: clientRequestId,
+      at: { $lt: new Date(Date.now() - CHECKOUT_CLAIM_MS) },
+    });
+  }
+}
+
 function snapshotLines(quote: CartQuote): OrderLineRecord[] {
   return quote.lines.map(({ line, view, unitPrice, live, lineTotal }) => {
     // readyForCheckout guarantees every line is for sale, so view and unitPrice are set.
@@ -169,8 +207,17 @@ export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<Pl
   await orderLimits.checkoutsByIp.hit(ipKey(meta.ip));
 
   let placed: { order: OrderRecord; code: string | null };
+  // One attempt per clientRequestId at a time: a repeat sent meanwhile (a double click) waits for
+  // the first one's order instead of taking more stock in the POS.
+  const first = await claimCheckout(input.clientRequestId, input.cartToken);
+  if (first) return { order: first, created: false, codeSent: false, paymentStarted: false };
   try {
-    placed = await withTransaction((session) => createOrder(input, session));
+    // POS mode: the cart's shirts are held in the POS first (all or none), then the order is made.
+    const cart = await requireCart(input.cartToken);
+    placed = await withPosHold(
+      { lines: cart.lines, reference: 'Online checkout', prefix: 'w' },
+      (session, posHold) => createOrder(input, session, posHold),
+    );
   } catch (err) {
     // Two requests with the same id at once (a double click): the other one made the order, and
     // this one either hit the unique id or found the cart already used.
@@ -180,6 +227,8 @@ export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<Pl
       if (order) return { order, created: false, codeSent: false, paymentStarted: false };
     }
     throw err;
+  } finally {
+    await CheckoutClaimModel.deleteOne({ _id: input.clientRequestId }).catch(() => undefined);
   }
 
   let codeSent = false;
@@ -215,6 +264,7 @@ export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<Pl
 async function createOrder(
   input: z.output<typeof PlaceOrderInput>,
   session: ClientSession,
+  posHold: PosHoldAnswer | null,
 ): Promise<{ order: OrderRecord; code: string | null }> {
   const cart = await requireCart(input.cartToken, session);
   const quote = await quoteCartRecord(cart, session);
@@ -284,6 +334,7 @@ async function createOrder(
     {
       lines: quote.lines.map((l) => ({ variantId: l.line.variantId, quantity: l.line.quantity })),
       reference: `${ORDER_REFERENCE_PREFIX}${orderId.toHexString()}`,
+      posHold,
     },
     session,
   );

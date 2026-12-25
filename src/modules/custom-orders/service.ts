@@ -10,6 +10,8 @@ import { isSameMobile, normalizeTzMobile, zTzMobile } from '../../lib/phone.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { assertTransition } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
+import type { PosHoldAnswer } from '../pos/client.js';
+import { withPosHold } from '../pos/holds.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { PaymentMethod } from '../../shared/cart.js';
 import { SIZES, type Size } from '../../shared/catalogue.js';
@@ -586,6 +588,7 @@ async function createOrderFor(
   quote: CustomQuoteRecord,
   amountDue: number,
   paymentPhone: string | null,
+  posHold: PosHoldAnswer | null,
   session: ClientSession,
 ): Promise<OrderRecord> {
   const { views } = await shirtsFor(custom.productId, custom.colourId, custom.sizes, session);
@@ -616,6 +619,7 @@ async function createOrderFor(
     {
       lines: lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
       reference: `${ORDER_REFERENCE_PREFIX}${orderId.toHexString()}`,
+      posHold,
     },
     session,
   );
@@ -685,38 +689,18 @@ export async function payCustomOrder(
   await customLimits.actionsByIp.hit(ipKey(meta.ip));
   const input = parseInput(PayInput, rawInput);
   const found = await buyerCustom(input.publicCode, input.phone);
-  const order = await withTransaction(async (session) => {
-    const custom = await customIn(found._id, session);
-    const quote = currentQuote(custom);
-    if (
-      custom.status !== CustomOrderStatus.APPROVED ||
-      !quote ||
-      custom.approval?.version !== quote.version
-    ) {
-      throw new AppError(ErrorCode.BAD_REQUEST, 'Approve the quote first');
-    }
-    if (quote.expiresAt.getTime() <= Date.now()) {
-      throw new AppError(ErrorCode.QUOTE_EXPIRED, 'The quote expired: ask for a new one');
-    }
-    const existing = await orderOf(custom, session);
-    if (existing) return existing;
-    const created = await createOrderFor(
-      custom,
-      quote,
-      custom.approval.amountDue,
-      input.paymentPhone ?? null,
-      session,
-    );
-    const linked = await CustomOrderModel.updateOne(
-      { _id: custom._id, orderId: null, status: CustomOrderStatus.APPROVED },
-      { $set: { orderId: created._id } },
-      { session },
-    );
-    if (linked.modifiedCount !== 1) {
-      throw new AppError(ErrorCode.PAYMENT_IN_PROGRESS, 'A payment is in progress');
-    }
-    return created;
-  });
+  // POS mode: the shirts are held in the POS first (kept only if this call makes the order).
+  const holdLines =
+    found.orderId === null && found.status === CustomOrderStatus.APPROVED
+      ? ((
+          await shirtsFor(found.productId, found.colourId, found.sizes).catch(() => null)
+        )?.views.map(({ view, quantity }) => ({ variantId: view.variant._id, quantity })) ?? [])
+      : [];
+  const { order } = await withPosHold(
+    { lines: holdLines, reference: found.number, prefix: 'c' },
+    (session, posHold) => payInTransaction(found._id, input.paymentPhone ?? null, posHold, session),
+    (result) => result.created,
+  );
   if (
     order.paymentStatus !== PaymentStatus.UNPAID &&
     order.paymentStatus !== PaymentStatus.PENDING
@@ -728,6 +712,46 @@ export async function payCustomOrder(
     await startPayment(fresh, input.paymentPhone ?? undefined, { allowExpired: true });
   }
   return customIn(found._id);
+}
+
+/** payCustomOrder's transaction: the order of the approved quote (made once), its stock held. */
+async function payInTransaction(
+  customId: Types.ObjectId,
+  paymentPhone: string | null,
+  posHold: PosHoldAnswer | null,
+  session: ClientSession,
+): Promise<{ order: OrderRecord; created: boolean }> {
+  const custom = await customIn(customId, session);
+  const quote = currentQuote(custom);
+  if (
+    custom.status !== CustomOrderStatus.APPROVED ||
+    !quote ||
+    custom.approval?.version !== quote.version
+  ) {
+    throw new AppError(ErrorCode.BAD_REQUEST, 'Approve the quote first');
+  }
+  if (quote.expiresAt.getTime() <= Date.now()) {
+    throw new AppError(ErrorCode.QUOTE_EXPIRED, 'The quote expired: ask for a new one');
+  }
+  const existing = await orderOf(custom, session);
+  if (existing) return { order: existing, created: false };
+  const created = await createOrderFor(
+    custom,
+    quote,
+    custom.approval.amountDue,
+    paymentPhone,
+    posHold,
+    session,
+  );
+  const linked = await CustomOrderModel.updateOne(
+    { _id: custom._id, orderId: null, status: CustomOrderStatus.APPROVED },
+    { $set: { orderId: created._id } },
+    { session },
+  );
+  if (linked.modifiedCount !== 1) {
+    throw new AppError(ErrorCode.PAYMENT_IN_PROGRESS, 'A payment is in progress');
+  }
+  return { order: created, created: true };
 }
 
 // --- staff: printing, rejecting, cancelling ------------------------------------------------------

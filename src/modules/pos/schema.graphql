@@ -9,6 +9,10 @@ type PosSyncStatus {
   lastError: String
   "Online products that come from the POS."
   linkedProducts: Int!
+  "Steps of online orders (confirm, sell, release, return) waiting to reach the POS."
+  pendingCalls: Int!
+  "Steps the POS refused (e.g. a hold that ran out after the till sold its shirts): check the stock in the POS."
+  failedCalls: Int!
 }
 
 type PosSyncResult {

@@ -9,6 +9,8 @@ import { maskPhone, zTzMobile } from '../../lib/phone.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { assertTransition, statusesLeadingTo } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
+import type { PosHoldAnswer } from '../pos/client.js';
+import { withPosHold } from '../pos/holds.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { getPayments } from '../../providers/payment/index.js';
 import {
@@ -385,8 +387,22 @@ async function applyGatewayAnswer(
   // SUCCEEDED, and it matches.
   if (payment.status === PaymentAttemptStatus.SUCCEEDED) return 'ALREADY_SETTLED';
   if (payment.status === PaymentAttemptStatus.MISMATCH) return 'ALREADY_SETTLED';
+  // A late payment on an EXPIRED order takes its stock again; in POS mode that is a new POS hold,
+  // given back if the order does not come back after all.
+  const order = await OrderModel.findById(payment.orderId, { status: 1, lines: 1, number: 1 }).lean<
+    Pick<OrderRecord, 'status' | 'lines' | 'number'>
+  >();
+  const expired = order?.status === OrderStatus.EXPIRED;
   try {
-    return await withTransaction((session) => paySucceeded(payment, session, true));
+    return await withPosHold(
+      {
+        lines: expired ? order.lines : [],
+        reference: order?.number ?? 'Online order',
+        prefix: 'late',
+      },
+      (session, posHold) => paySucceeded(payment, session, true, posHold),
+      (outcome) => outcome === 'SUCCEEDED_LATE',
+    );
   } catch (err) {
     if (!(err instanceof AppError) || !STOCK_GONE.has(err.code)) throw err;
     // Paid after the hold ran out, and the stock is gone: the money must go back.
@@ -404,6 +420,7 @@ async function paySucceeded(
   payment: PaymentRecord,
   session: ClientSession,
   reserveAgain: boolean,
+  posHold: PosHoldAnswer | null = null,
 ): Promise<SettleOutcome> {
   const now = new Date();
   const settled = await moveAttempt(payment, PaymentAttemptStatus.SUCCEEDED, session, {
@@ -480,6 +497,7 @@ async function paySucceeded(
       {
         lines: order.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
         reference: `${ORDER_REFERENCE_PREFIX}${order._id.toHexString()}`,
+        posHold,
       },
       session,
     );

@@ -604,6 +604,11 @@ const OPERATIONS: Operation[] = [
     source: 'mutation { devSendNotifications }',
   },
   {
+    field: 'Mutation.devSendPosCalls',
+    roles: [],
+    source: 'mutation { devSendPosCalls { sent failed } }',
+  },
+  {
     field: 'Query.devQuoteDelivery',
     roles: [],
     source: '{ devQuoteDelivery(method: PICKUP, subtotal: 1000) { fee } }',

@@ -29,6 +29,7 @@ import { auditSnapshot, recordAudit, type Actor } from '../audit/service.js';
 import { alertRefundDue, notifyBuyer } from '../notifications/service.js';
 import { ReservationModel, type ReservationRecord } from '../stock/model.js';
 import { commitReservation, receiveStockIn, releaseReservation } from '../stock/service.js';
+import { queuePosCall } from '../pos/calls.js';
 import { ORDER_ENTITY, OrderModel, type OrderRecord } from './model.js';
 import { moveOrder, movePaymentStatus } from './service.js';
 
@@ -402,18 +403,55 @@ export async function restockReturnedOrder(
 
     const now = new Date();
     const restocked = [];
+    // Shirts held in the POS go back on the shelf there (one return per restock, sent by the job).
+    const reservation = await ReservationModel.findById(order.reservationId, null, {
+      session,
+    }).lean<ReservationRecord>();
+    const posReturn: { sku: string; quantity: number }[] = [];
     for (const [v, quantity] of [...wanted].sort(([a], [b]) => a.localeCompare(b))) {
-      await receiveStockIn(
-        actor,
-        { variantId: v, quantity, reason: 'RETURNED', note: `Order ${order.number}` },
-        session,
-      );
+      const posSku = reservation?.posRequestId
+        ? reservation.lines.find((l) => l.variantId.toHexString() === v)?.posSku
+        : null;
+      if (posSku) {
+        // A plain shirt and a design printed on it are one POS SKU: one return line.
+        const same = posReturn.find((r) => r.sku === posSku);
+        if (same) same.quantity += quantity;
+        else posReturn.push({ sku: posSku, quantity });
+      } else {
+        await receiveStockIn(
+          actor,
+          { variantId: v, quantity, reason: 'RETURNED', note: `Order ${order.number}` },
+          session,
+        );
+      }
       restocked.push({
         variantId: new Types.ObjectId(v),
         quantity,
         by: new Types.ObjectId(actor.staffId),
         at: now,
       });
+    }
+    if (posReturn.length) {
+      await queuePosCall(
+        {
+          requestId: reservation!.posRequestId!,
+          op: 'RETURN',
+          reference: order.number,
+          returnId: `r-${order._id.toHexString()}-${order.restocked.length}`,
+          lines: posReturn,
+        },
+        session,
+      );
+      await recordAudit(
+        {
+          actor,
+          action: 'order.pos_return',
+          entityType: ORDER_ENTITY,
+          entityId: order._id,
+          after: { lines: posReturn },
+        },
+        session,
+      );
     }
     // Conditional on the list as it was read: a parallel restock conflicts and is retried.
     const updated = await OrderModel.updateOne(

@@ -88,7 +88,7 @@ describe('syncFromPos: products from the POS', () => {
     shopShirt();
     const result = await syncFromPos();
     expect(result).toEqual({ products: 1, variants: 3, created: 1, skipped: 0, failed: 0 });
-    expect(pos.requests).toEqual([{ since: null, key: FAKE_POS_KEY }]);
+    expect(pos.requests).toEqual([{ since: null, key: FAKE_POS_KEY, op: 'onlineCatalogue' }]);
 
     const product = (await linked())!;
     expect(product).toMatchObject({
@@ -117,18 +117,14 @@ describe('syncFromPos: products from the POS', () => {
     expect(await AuditEntryModel.countDocuments({ action: 'product.pos_create' })).toBe(1);
   });
 
-  it('reads only what changed next time, applies POS changes (audited) and keeps its own holds', async () => {
+  it('reads only what changed next time and copies the POS changes exactly (audited)', async () => {
     shopShirt();
     const first = await syncFromPos();
     expect(first?.created).toBe(1);
-    const m = (await variantBySku('RN1-BLACK-M'))!;
-    // An online order holds 1 Black M here (Step 3 sends these holds to the POS).
-    await withTransaction((s) =>
-      stock.reserveStock({ lines: [{ variantId: m._id, quantity: 1 }] }, s),
-    );
 
     pos.change('p1', { price: 17_000, name: 'Classic tee' });
-    pos.change('v1', { onHand: 7 }); // three sold at the till
+    // Three sold at the till; the POS's reserved counts every hold, the online shop's too.
+    pos.change('v1', { onHand: 7, reserved: 1 });
     const second = await syncFromPos();
     // Only what changed since the last read (with a short overlap, read again harmlessly).
     expect(second).toMatchObject({ products: 1, created: 0, failed: 0 });
@@ -143,7 +139,7 @@ describe('syncFromPos: products from the POS', () => {
     expect(await variantBySku('RN1-BLACK-M')).toMatchObject({
       onHand: 7,
       reserved: 1,
-      posOnHand: 7,
+      posStockVersion: pos.variants.find((v) => v.id === 'v1')!.stockVersion,
     });
     const audit = await AuditEntryModel.findOne({ action: 'product.pos_sync' }).lean();
     expect(audit).toMatchObject({
@@ -153,27 +149,16 @@ describe('syncFromPos: products from the POS', () => {
     });
   });
 
-  it('review fix: the till selling shirts held online never makes available go below zero', async () => {
+  it('stock from the POS is never reserved here without its POS hold', async () => {
     shopShirt();
     await syncFromPos();
-    const navy = (await variantBySku('RN1-NAVY-BLUE-M'))!; // 2 in the POS
-    const hold = await withTransaction((s) =>
-      stock.reserveStock({ lines: [{ variantId: navy._id, quantity: 2 }] }, s),
-    );
-    pos.change('v3', { onHand: 0 }); // the till sold both
-    await syncFromPos();
-    const after = (await variantBySku('RN1-NAVY-BLUE-M'))!;
-    expect(after).toMatchObject({ onHand: 2, reserved: 2, posOnHand: 0 });
-    // The online hold can still be confirmed and sent (Step 3 stops the till selling it at all).
-    await withTransaction(async (s) => {
-      await stock.confirmReservation(hold._id, s);
-      await stock.commitReservation(hold._id, s);
-    });
-    expect(await variantBySku('RN1-NAVY-BLUE-M')).toMatchObject({ onHand: 0, reserved: 0 });
-    // A later POS delivery counts from what the POS said last.
-    pos.change('v3', { onHand: 5 });
-    await syncFromPos();
-    expect(await variantBySku('RN1-NAVY-BLUE-M')).toMatchObject({ onHand: 5, reserved: 0 });
+    const navy = (await variantBySku('RN1-NAVY-BLUE-M'))!;
+    await expect(
+      withTransaction((s) =>
+        stock.reserveStock({ lines: [{ variantId: navy._id, quantity: 1 }] }, s),
+      ),
+    ).rejects.toThrow(/POS hold/);
+    expect(await variantBySku('RN1-NAVY-BLUE-M')).toMatchObject({ onHand: 2, reserved: 0 });
   });
 
   it('reading the same change twice changes nothing more', async () => {

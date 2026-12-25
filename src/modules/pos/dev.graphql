@@ -1,0 +1,12 @@
+"Development only: what the pos-calls job sent."
+type DevPosCalls {
+  "Steps the POS took."
+  sent: Int!
+  "Steps the POS refused (FAILED, counted in posSyncStatus.failedCalls)."
+  failed: Int!
+}
+
+extend type Mutation {
+  "Development only: sends the queued steps of online orders to the POS now (the job does it every 5 seconds)."
+  devSendPosCalls: DevPosCalls! @public
+}
