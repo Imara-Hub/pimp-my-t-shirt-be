@@ -22,6 +22,7 @@ import { dashboardResolvers } from './dashboard/resolvers.js';
 import { notificationsResolvers } from './notifications/resolvers.js';
 import { notificationsDevResolvers } from './notifications/dev.resolvers.js';
 import { paymentsDevResolvers } from './payments/dev.resolvers.js';
+import { posResolvers } from './pos/resolvers.js';
 
 /** Resolvers of every feature module. Each module adds its own here; its schema.graphql is found automatically. */
 export const moduleResolvers: Resolvers[] = [
@@ -44,6 +45,7 @@ export const moduleResolvers: Resolvers[] = [
   customOrdersResolvers,
   contentResolvers,
   dashboardResolvers,
+  posResolvers,
 ];
 
 /**

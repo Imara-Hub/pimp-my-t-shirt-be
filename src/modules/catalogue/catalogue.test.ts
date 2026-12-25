@@ -97,7 +97,7 @@ describe('done when: drafts are invisible to the public', () => {
     expect(await catalogue.getPublicProduct(live.product.slug)).toBeNull();
     expect(await catalogue.listCategories({ includeInactive: false })).toEqual([]);
     expect(
-      await allPublic({ filter: { categoryId: live.product.categoryId.toHexString() } }),
+      await allPublic({ filter: { categoryId: live.product.categoryId!.toHexString() } }),
     ).toEqual([]);
   });
 
@@ -166,7 +166,7 @@ describe('done when: slugs are unique', () => {
     });
     expect(res.body.data?.product?.slug).toBe('summer-tee-2027');
 
-    const cat = product.categoryId.toHexString();
+    const cat = product.categoryId!.toHexString();
     await expect(
       catalogue.createProduct(actor, {
         name: text('X'),

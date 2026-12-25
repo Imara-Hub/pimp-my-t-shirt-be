@@ -30000,7 +30000,9 @@
                   "",
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
-                  "pm.test('sent something', () => pm.expect(body.data.devSendNotifications).to.be.at.least(1));"
+                  "// The server's own job (every 15 s) may have sent them a moment earlier: then this sends 0.",
+                  "// The next request checks the outcome: every message of the order SENT.",
+                  "pm.test('sends what is due (a count)', () => pm.expect(body.data.devSendNotifications).to.be.a('number').and.at.least(0));"
                 ]
               }
             }
@@ -44734,6 +44736,1132 @@
               "path": ["graphql"]
             },
             "description": "**Role:** OWNER or MANAGER.\n\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 POS catalogue",
+      "description": "Products, prices and stock come from the POS (`POS_API_URL` and `POS_API_KEY` set; the POS running). The shop adds photos, categories, descriptions and printed-on-demand designs. Changing what the POS owns is refused with POS_MANAGED. Without `POS_API_URL` the catalogue is managed by hand (folders 05 and 06) and this folder does not apply. `yarn test:api` runs it on its own server connected to a fake POS.",
+      "item": [
+        {
+          "name": "Login as OWNER",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('runId', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.environment.set('ownerToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) { accessToken }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{ownerEmail}}\",\n    \"password\": \"{{ownerPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nSaves `{{ownerToken}}` and a fresh `{{runId}}`."
+          }
+        },
+        {
+          "name": "posSyncStatus: connected",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const s = body.data.posSyncStatus;",
+                  "pm.test('connected to the POS (POS_API_URL is set)', () => pm.expect(s.connected).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query { posSyncStatus { connected lastSyncedAt lastAttemptAt lastError linkedProducts } }\n",
+                "variables": "{}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nWith `POS_API_URL` set the catalogue comes from the POS. `connected` is false without it (then this folder does not apply)."
+          }
+        },
+        {
+          "name": "syncFromPos: read the POS now",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const r = body.data.syncFromPos;",
+                  "pm.test('read without an error', () => pm.expect(r.status.lastError).to.eql(null));",
+                  "pm.test('some products come from the POS', () => pm.expect(r.status.linkedProducts).to.be.above(0));",
+                  "if (r.result) pm.test('nothing failed', () => pm.expect(r.result.failed).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation { syncFromPos {\n  result { products variants created skipped failed }\n  status { connected lastSyncedAt lastError linkedProducts }\n} }\n",
+                "variables": "{}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nReads the POS instead of waiting for the 30-second job. New POS products arrive as drafts with the POS name, price, cost, colours, sizes and stock. `result` is null when the job was reading at that moment (the status still shows the last read)."
+          }
+        },
+        {
+          "name": "catalogueProducts: find a POS shirt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const fromPos = body.data.catalogueProducts.edges.map(e => e.node).filter(p => p.pos && p.pos.onSale && p.variants.length > 0);",
+                  "const shirt = fromPos.find(p => p.pos.type === 'ROUND_NECK') || fromPos[0];",
+                  "pm.test('a POS shirt on sale was found', () => pm.expect(shirt, 'no POS product on sale with variants').to.be.an('object'));",
+                  "pm.environment.set('posProductId', shirt.id);",
+                  "pm.environment.set('posVariantId', shirt.variants[0].id);",
+                  "pm.environment.set('posPrice', shirt.price);",
+                  "pm.test('POS name is the product name', () => { pm.expect(shirt.name.en).to.eql(shirt.pos.name); pm.expect(shirt.name.sw).to.eql(shirt.pos.name); });",
+                  "pm.test('variants carry the POS SKU', () => shirt.variants.forEach(v => pm.expect(v.posSku).to.be.a('string')));",
+                  "pm.test('available = onHand - reserved', () => shirt.variants.forEach(v => pm.expect(v.available).to.eql(v.onHand - v.reserved)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Products($first: Int) {\n  catalogueProducts(first: $first) { edges { node {\n    id status price cost printFee hiddenByPos\n    name { sw en }\n    category { id }\n    pos { code type name onSale syncedAt }\n    printBase { id price }\n    colours { id name { sw en } family hex }\n    variants { id sku posSku size onHand reserved available }\n  } } }\n}\n",
+                "variables": "{\n  \"first\": 100\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** any staff.\n\nFinds a plain POS shirt that is on sale (a round neck if there is one) and saves `{{posProductId}}`, `{{posVariantId}}` and `{{posPrice}}`. Its variants show the POS SKU and stock."
+          }
+        },
+        {
+          "name": "Failure: updateProduct price (POS_MANAGED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is POS_MANAGED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('POS_MANAGED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) {\n  updateProduct(id: $id, input: $input) { id price }\n}\n",
+                "variables": "{\n  \"id\": \"{{posProductId}}\",\n  \"input\": {\n    \"price\": 1000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nThe price is changed in the POS, never here."
+          }
+        },
+        {
+          "name": "Failure: updateProduct name (POS_MANAGED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is POS_MANAGED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('POS_MANAGED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) {\n  updateProduct(id: $id, input: $input) { id }\n}\n",
+                "variables": "{\n  \"id\": \"{{posProductId}}\",\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Jina jipya\",\n      \"en\": \"New name\"\n    }\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nThe name is the POS name."
+          }
+        },
+        {
+          "name": "Failure: createProduct (POS_MANAGED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is POS_MANAGED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('POS_MANAGED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateProduct($input: CreateProductInput!) {\n  createProduct(input: $input) { id }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"name\": {\n      \"sw\": \"Fulana\",\n      \"en\": \"Shirt\"\n    },\n    \"categoryId\": \"64b000000000000000000000\",\n    \"price\": 15000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nNew shirts are added in the POS. Printed designs are made with createPrintedProduct."
+          }
+        },
+        {
+          "name": "Failure: receiveStock on a POS variant (POS_MANAGED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is POS_MANAGED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('POS_MANAGED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ReceiveStock($input: ReceiveStockInput!) {\n  receiveStock(input: $input) { id onHand }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"variantId\": \"{{posVariantId}}\",\n    \"quantity\": 5,\n    \"reason\": \"NEW_STOCK\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nStock is received in the POS; this shop shows the same numbers."
+          }
+        },
+        {
+          "name": "Failure: printFee on a plain shirt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);",
+                  "pm.test('on printFee', () => pm.expect(body.errors[0].extensions.details.fields).to.have.property('printFee'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) {\n  updateProduct(id: $id, input: $input) { id }\n}\n",
+                "variables": "{\n  \"id\": \"{{posProductId}}\",\n  \"input\": {\n    \"printFee\": 5000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nOnly printed designs have a print fee: BAD_USER_INPUT on `printFee`."
+          }
+        },
+        {
+          "name": "updateProduct: description (shop-window field)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const p = body.data.updateProduct;",
+                  "pm.test('description saved', () => pm.expect(p.description.en).to.eql('Soft cotton ' + pm.environment.get('runId')));",
+                  "pm.test('POS price unchanged', () => pm.expect(p.price).to.eql(Number(pm.environment.get('posPrice'))));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) {\n  updateProduct(id: $id, input: $input) { id status price cost printFee hiddenByPos\n    name { sw en }\n    category { id }\n    pos { code type name onSale syncedAt }\n    printBase { id price }\n    colours { id name { sw en } family hex }\n    variants { id sku posSku size onHand reserved available } description { sw en } }\n}\n",
+                "variables": "{\n  \"id\": \"{{posProductId}}\",\n  \"input\": {\n    \"description\": {\n      \"sw\": \"Pamba laini {{runId}}\",\n      \"en\": \"Soft cotton {{runId}}\"\n    }\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nDescription, category, photos, slug and the \"was\" price stay editable here."
+          }
+        },
+        {
+          "name": "createPrintedProduct: a design on the POS shirt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const p = body.data.createPrintedProduct;",
+                  "pm.environment.set('printedId', p.id);",
+                  "pm.test('price = POS price + print fee', () => pm.expect(p.price).to.eql(Number(pm.environment.get('posPrice')) + 7000));",
+                  "pm.test('printed on the POS shirt', () => pm.expect(p.printBase.id).to.eql(pm.environment.get('posProductId')));",
+                  "pm.test('a draft, with the shirt\\'s variants', () => { pm.expect(p.status).to.eql('DRAFT'); pm.expect(p.variants.length).to.be.above(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreatePrinted($input: CreatePrintedProductInput!) {\n  createPrintedProduct(input: $input) { id status price cost printFee hiddenByPos\n    name { sw en }\n    category { id }\n    pos { code type name onSale syncedAt }\n    printBase { id price }\n    colours { id name { sw en } family hex }\n    variants { id sku posSku size onHand reserved available } }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"baseProductId\": \"{{posProductId}}\",\n    \"name\": {\n      \"sw\": \"Fulana Kilimanjaro {{runId}}\",\n      \"en\": \"Kilimanjaro Tee {{runId}}\"\n    },\n    \"printFee\": 7000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nA printed-on-demand design: the POS shirt's sizes, colours and stock; price = POS price + print fee (7 000). Saves `{{printedId}}`. It starts as a draft."
+          }
+        },
+        {
+          "name": "updateProduct: print fee 9 000",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "const p = body.data.updateProduct;",
+                  "pm.test('price = POS price + 9 000', () => { pm.expect(p.printFee).to.eql(9000); pm.expect(p.price).to.eql(Number(pm.environment.get('posPrice')) + 9000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) {\n  updateProduct(id: $id, input: $input) { id price printFee }\n}\n",
+                "variables": "{\n  \"id\": \"{{printedId}}\",\n  \"input\": {\n    \"printFee\": 9000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nThe print fee is set here; the price follows (POS price + fee)."
+          }
+        },
+        {
+          "name": "Failure: createPrintedProduct on a design",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is BAD_USER_INPUT', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('BAD_USER_INPUT'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreatePrinted($input: CreatePrintedProductInput!) {\n  createPrintedProduct(input: $input) { id }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"baseProductId\": \"{{printedId}}\",\n    \"name\": {\n      \"sw\": \"x\",\n      \"en\": \"x {{runId}}\"\n    },\n    \"printFee\": 1000\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nA design is printed on a plain POS shirt, not on another design."
+          }
+        },
+        {
+          "name": "Failure: syncFromPos without a token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is UNAUTHENTICATED', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('UNAUTHENTICATED'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation { syncFromPos { status { connected } } }\n",
+                "variables": "{}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** none (fails).\n\nStaff only."
+          }
+        },
+        {
+          "name": "Setup: createStaff (ORDER_STAFF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.environment.set('posStaffEmail', body.data.createStaff.staff.email);",
+                  "pm.environment.set('posStaffTempPassword', body.data.createStaff.temporaryPassword);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateStaff($input: CreateStaffInput!) {\n  createStaff(input: $input) { temporaryPassword staff { id email } }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"pos.staff.{{runId}}@example.com\",\n    \"name\": \"Order staff\",\n    \"role\": \"ORDER_STAFF\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER.\n\nFor the wrong-role check below."
+          }
+        },
+        {
+          "name": "Setup: login as that ORDER_STAFF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.environment.set('posStaffToken', body.data.login.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Login($input: LoginInput!) {\n  login(input: $input) { accessToken }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"email\": \"{{posStaffEmail}}\",\n    \"password\": \"{{posStaffTempPassword}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nTemporary password."
+          }
+        },
+        {
+          "name": "Setup: changePassword (ORDER_STAFF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.environment.set('posStaffToken', body.data.changePassword.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{posStaffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation ChangePassword($input: ChangePasswordInput!) {\n  changePassword(input: $input) { accessToken }\n}\n",
+                "variables": "{\n  \"input\": {\n    \"currentPassword\": \"{{posStaffTempPassword}}\",\n    \"newPassword\": \"Pos-Staff-Pass-{{runId}}\"\n  }\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** ORDER_STAFF.\n\nSaves `{{posStaffToken}}`."
+          }
+        },
+        {
+          "name": "Failure: syncFromPos as ORDER_STAFF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{posStaffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation { syncFromPos { status { connected } } }\n",
+                "variables": "{}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** ORDER_STAFF (fails).\n\nOWNER and MANAGER only."
+          }
+        },
+        {
+          "name": "Failure: posSyncStatus as ORDER_STAFF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('error code is FORBIDDEN', () => pm.expect(firstCode(), JSON.stringify(body.errors)).to.eql('FORBIDDEN'));",
+                  "pm.test('no data is returned', () => pm.expect(body.data == null || Object.values(body.data).every(v => v == null)).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{posStaffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query { posSyncStatus { connected } }\n",
+                "variables": "{}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** ORDER_STAFF (fails).\n\nOWNER and MANAGER only."
+          }
+        },
+        {
+          "name": "Cleanup: archive the printed design",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const firstCode = () => body.errors && body.errors[0] && body.errors[0].extensions && body.errors[0].extensions.code;",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "",
+                  "pm.test('archived', () => pm.expect(body.data.setProductStatus.status).to.eql('ARCHIVED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Archive($id: ID!) {\n  setProductStatus(id: $id, status: ARCHIVED) { id status }\n}\n",
+                "variables": "{\n  \"id\": \"{{printedId}}\"\n}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** OWNER or MANAGER.\n\nLeaves the shop as it was (the POS shirt is untouched)."
           }
         }
       ]

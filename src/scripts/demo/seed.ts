@@ -4,6 +4,8 @@
  *
  * - settings, logo, delivery zones, categories with pictures, ~50 products (plain and printed) in
  *   many colours and every size, with generated photos, stock and a few drafts and archived ones;
+ *   with the POS connected (POS_API_URL), the POS's products and stock instead, with printed
+ *   designs on its plain round neck (nothing is written to the POS);
  * - home banners, featured sections and every info page;
  * - discount codes, past TikTok live sessions (and one scheduled, one draft);
  * - ~1 500 orders over the last 120 days in every state (paid online, paid at delivery, cancelled,
@@ -27,7 +29,10 @@ import { ConsoleSms, getSms } from '../../providers/sms/index.js';
 import { getStorage } from '../../providers/storage/index.js';
 import { SYSTEM_ACTOR } from '../../modules/audit/service.js';
 import * as cart from '../../modules/cart/service.js';
-import { VariantModel, type ProductRecord } from '../../modules/catalogue/model.js';
+import { ProductModel, VariantModel, type ProductRecord } from '../../modules/catalogue/model.js';
+import { createPrintedProduct } from '../../modules/catalogue/pos-products.js';
+import { syncFromPos } from '../../modules/pos/service.js';
+import { posConnected } from '../../lib/pos-link.js';
 import * as catalogue from '../../modules/catalogue/service.js';
 import * as content from '../../modules/content/service.js';
 import { CustomOrderModel, type CustomOrderRecord } from '../../modules/custom-orders/model.js';
@@ -296,7 +301,6 @@ function shirtOf(
     hex: COLOURS[colourKey]!.hex,
     side,
     design: side === 'front' ? (def.design ?? null) : def.design === 'DAR_255' ? 'DAR_255' : null,
-    long: def.long,
     vNeck: def.vNeck,
   };
 }
@@ -309,11 +313,10 @@ function productDefs(limit?: number): DemoProduct[] {
   return [...forSale.filter((_, i) => i % step === 0), ...PRODUCTS.filter((p) => p.status)];
 }
 
-async function seedCatalogue(
+async function seedCategories(
   actor: StaffActor,
-  defs: DemoProduct[],
   log: DemoOptions['log'],
-): Promise<{ products: SeededProduct[]; categoryIds: Map<CategoryKey, string> }> {
+): Promise<Map<CategoryKey, string>> {
   log('categories');
   const categoryIds = new Map<CategoryKey, string>();
   for (const [i, c] of CATEGORIES.entries()) {
@@ -336,7 +339,15 @@ async function seedCatalogue(
     if (!c.active) await catalogue.updateCategory(actor, category._id, { active: false });
     categoryIds.set(c.key, category._id.toHexString());
   }
+  return categoryIds;
+}
 
+async function seedCatalogue(
+  actor: StaffActor,
+  defs: DemoProduct[],
+  log: DemoOptions['log'],
+): Promise<{ products: SeededProduct[]; categoryIds: Map<CategoryKey, string> }> {
+  const categoryIds = await seedCategories(actor, log);
   const products: SeededProduct[] = [];
   for (const [n, def] of defs.entries()) {
     log(`product ${n + 1}/${defs.length}: ${def.en}`);
@@ -421,6 +432,131 @@ async function seedCatalogue(
   }
   // The first stock came in before the first order.
   await shiftDocs('stock_movements', { reservationId: null }, -130 * DAY);
+  return { products, categoryIds };
+}
+
+/** Photos of every colour of a product, drawn for `def` (front, and back for designs). */
+async function photographColours(actor: StaffActor, product: ProductRecord, def: DemoProduct) {
+  for (const [i, colour] of product.colours.entries()) {
+    const key = def.colours[i]!;
+    const photos = [
+      await uploadImage(
+        actor,
+        'PRODUCT_PHOTO',
+        await shirtPhoto(shirtOf(def, key)),
+        `${key}-front.png`,
+      ),
+    ];
+    if (def.design) {
+      photos.push(
+        await uploadImage(
+          actor,
+          'PRODUCT_PHOTO',
+          await shirtPhoto(shirtOf(def, key, 'back')),
+          `${key}-back.png`,
+        ),
+      );
+    }
+    await catalogue.setColourPhotos(actor, product._id, colour._id, photos);
+  }
+}
+
+/** The seed's view of a product's variants: what it may still sell (never more than there is). */
+async function seededVariants(product: ProductRecord, def: DemoProduct): Promise<SeededVariant[]> {
+  const variants = await VariantModel.find({ productId: product._id }).lean();
+  return variants.map((v) => ({
+    id: v._id.toHexString(),
+    productId: product._id.toHexString(),
+    colourId: v.colourId.toHexString(),
+    size: v.size,
+    category: def.category,
+    printed: Boolean(def.design),
+    price: product.price,
+    available: Math.max(0, v.onHand - v.reserved),
+  }));
+}
+
+/**
+ * With the POS connected (POS_API_URL): the products, prices and stock are the POS's. The seed reads
+ * them (the sync), gives each a category, description and drawn photos and publishes it, then adds
+ * printed-on-demand designs on the first plain round neck. Nothing is written to the POS.
+ */
+async function seedCatalogueFromPos(
+  actor: StaffActor,
+  log: DemoOptions['log'],
+): Promise<{ products: SeededProduct[]; categoryIds: Map<CategoryKey, string> }> {
+  const categoryIds = await seedCategories(actor, log);
+  log('products from the POS');
+  const read = await syncFromPos();
+  if (!read) throw new Error('The POS could not be read (another sync was running): try again');
+  if (read.failed) throw new Error(`${read.failed} POS product(s) could not be read: see the log`);
+  const linked = await ProductModel.find({ 'pos.productId': { $type: 'string' } })
+    .sort({ 'pos.code': 1 })
+    .lean<ProductRecord[]>();
+  if (linked.length === 0) throw new Error('The POS has no products with a price: add some first');
+
+  const products: SeededProduct[] = [];
+  for (const record of linked) {
+    const category: CategoryKey = record.pos!.type === 'OVERSIZED' ? 'OVERSIZED' : 'PLAIN';
+    const about = CATEGORIES.find((c) => c.key === category)!;
+    // The POS colours, drawn with the colour group the sync guessed.
+    const colours = record.colours.map((c) => {
+      const key = `pos-${c.posColourKey!.toLowerCase()}`;
+      COLOURS[key] = { key, sw: c.name.sw, en: c.name.en, family: c.family, hex: c.hex };
+      return key;
+    });
+    const def: DemoProduct = {
+      sw: record.name.sw,
+      en: record.name.en,
+      category,
+      price: record.price,
+      cost: record.cost ?? 0,
+      colours,
+      sizes: record.sizes,
+      vNeck: record.pos!.type === 'V_NECK' || record.pos!.type === 'POLO',
+      descriptionSw: about.descriptionSw,
+      descriptionEn: about.descriptionEn,
+      // Off sale in the POS: it stays a draft, and the demo sells none of it.
+      ...(record.pos!.active ? {} : { status: 'DRAFT' as const }),
+    };
+    log(`product ${record.pos!.code}: ${record.name.en}`);
+    await catalogue.updateProduct(actor, record._id, {
+      categoryId: categoryIds.get(category)!,
+      description: text(def.descriptionSw, def.descriptionEn),
+    });
+    await photographColours(actor, record, def);
+    let product = await catalogue.getCatalogueProduct(record._id);
+    if (record.pos!.active)
+      product = await catalogue.setProductStatus(actor, record._id, 'PUBLISHED');
+    products.push({ record: product, def, variants: await seededVariants(product, def) });
+  }
+
+  const base = products.find((p) => p.record.pos?.type === 'ROUND_NECK' && p.record.pos.active);
+  if (base) {
+    const designs = PRODUCTS.filter((p) => p.design && !p.status && p.category === 'PRINTED').slice(
+      0,
+      8,
+    );
+    for (const d of designs) {
+      log(`printed design: ${d.en}`);
+      const made = await createPrintedProduct(actor, {
+        baseProductId: base.record._id.toHexString(),
+        name: text(d.sw, d.en),
+        description: text(d.descriptionSw, d.descriptionEn),
+        categoryId: categoryIds.get('PRINTED')!,
+        printFee: Math.max(5_000, d.price - base.record.price),
+      });
+      const def: DemoProduct = {
+        ...d,
+        colours: base.def.colours,
+        sizes: made.sizes,
+        price: made.price,
+      };
+      await photographColours(actor, made, def);
+      const product = await catalogue.setProductStatus(actor, made._id, 'PUBLISHED');
+      products.push({ record: product, def, variants: await seededVariants(product, def) });
+    }
+  }
   return { products, categoryIds };
 }
 
@@ -1291,7 +1427,7 @@ async function seedCustomOrders(
         const quoteIt = async () => {
           const preview = await privateUpload(
             'preview',
-            await shirtPhoto({ hex: COLOURS[colourKey]!.hex, design, long: blank.def.long }),
+            await shirtPhoto({ hex: COLOURS[colourKey]!.hex, design, vNeck: blank.def.vNeck }),
             'preview.png',
             staff,
           );
@@ -1368,7 +1504,9 @@ export async function seedDemo(owner: StaffActor, opts: DemoOptions): Promise<De
 
   await seedSettings(owner, opts.log);
   const zones = await seedZones(owner);
-  const { products } = await seedCatalogue(owner, productDefs(opts.productLimit), opts.log);
+  const { products } = posConnected()
+    ? await seedCatalogueFromPos(owner, opts.log)
+    : await seedCatalogue(owner, productDefs(opts.productLimit), opts.log);
   await seedContent(owner, products, opts.log);
   const codes = await seedDiscounts(owner);
   const allVariants = products.flatMap((p) => p.variants);

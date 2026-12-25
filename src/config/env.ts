@@ -97,6 +97,14 @@ const EnvSchema = z
 
     // Email (Feature 13). Only the console driver exists until the Resend adapter is added.
     EMAIL_DRIVER: z.enum(['console']).default('console'),
+    // The shop's POS (pimp-be): products, prices and stock come from it. POS_API_URL is its address
+    // (e.g. https://pos-api.example.com, no /graphql); POS_API_KEY is its ONLINE_SHOP_API_KEY.
+    // Without POS_API_URL the catalogue is managed here by hand (development and tests only).
+    POS_API_URL: optionalString.pipe(z.url().optional()),
+    POS_API_KEY: optionalString.pipe(
+      z.string().min(32, { message: 'must be at least 32 characters' }).optional(),
+    ),
+
     /** Signs mock gateway webhooks. Development and tests only. */
     MOCK_PAYMENT_WEBHOOK_SECRET: z
       .string()
@@ -138,6 +146,18 @@ const EnvSchema = z
     {
       message: 'must list the https origins of the storefront and dashboard in production',
       path: ['CORS_ORIGINS'],
+    },
+  )
+  .refine((env) => !env.POS_API_URL || env.POS_API_KEY !== undefined, {
+    message: 'is required when POS_API_URL is set',
+    path: ['POS_API_KEY'],
+  })
+  .refine(
+    (env) => env.NODE_ENV !== 'production' || env.POS_API_URL?.startsWith('https://') === true,
+    {
+      message:
+        'must be the https address of the POS in production (products and stock come from it)',
+      path: ['POS_API_URL'],
     },
   )
   .refine((env) => env.NODE_ENV !== 'production' || env.STORAGE_DRIVER === 's3', {

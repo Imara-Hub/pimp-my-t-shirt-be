@@ -6,12 +6,15 @@ import type { CategoryRecord, ProductRecord, VariantRecord } from './model.js';
 import { shownCompareAt, variantCompareAt, variantCost, variantPrice } from './pricing.js';
 import { availableOf, isFewLeft, isLowStock } from '../stock/service.js';
 import * as catalogue from './service.js';
+import { createPrintedProduct } from './pos-products.js';
 
 /** The shop-wide low-stock threshold, read once per request. */
 const shopThreshold = async (ctx: GraphQLContext) =>
   (await ctx.loaders.settings.load('shop')).lowStockThreshold;
 
 async function categoryOf(product: ProductRecord, ctx: GraphQLContext): Promise<CategoryRecord> {
+  // Published products always have one (publishing needs an active category).
+  if (!product.categoryId) throw new Error(`Product ${product._id.toString()} has no category`);
   const category = await ctx.loaders.categoryById.load(product.categoryId.toString());
   // Categories are never deleted, so this only fails if the data was changed by hand.
   if (!category)
@@ -56,6 +59,7 @@ export const catalogueResolvers: Resolvers = {
     createCategory: (_p, { input }, ctx) => catalogue.createCategory(actorFrom(ctx), input),
     updateCategory: (_p, { id, input }, ctx) => catalogue.updateCategory(actorFrom(ctx), id, input),
     createProduct: (_p, { input }, ctx) => catalogue.createProduct(actorFrom(ctx), input),
+    createPrintedProduct: (_p, { input }, ctx) => createPrintedProduct(actorFrom(ctx), input),
     updateProduct: (_p, { id, input }, ctx) => catalogue.updateProduct(actorFrom(ctx), id, input),
     setProductStatus: (_p, { id, status }, ctx) =>
       catalogue.setProductStatus(actorFrom(ctx), id, status),
@@ -111,7 +115,21 @@ export const catalogueResolvers: Resolvers = {
     id: (p) => p._id.toString(),
     previousSlugs: async (p, _args, ctx) =>
       (await ctx.loaders.slugsByProductId.load(p._id.toString())).filter((s) => s !== p.slug),
-    category: (p, _args, ctx) => categoryOf(p, ctx),
+    category: (p, _args, ctx) => (p.categoryId ? categoryOf(p, ctx) : null),
+    pos: (p) =>
+      p.pos
+        ? {
+            code: p.pos.code,
+            type: p.pos.type,
+            name: p.pos.name,
+            onSale: p.pos.active && p.pos.price >= 1,
+            syncedAt: p.pos.syncedAt,
+          }
+        : null,
+    printBase: (p) =>
+      p.printBaseProductId ? catalogue.getCatalogueProduct(p.printBaseProductId.toString()) : null,
+    printFee: (p) => p.printFee ?? null,
+    hiddenByPos: (p) => p.hiddenByPos ?? false,
     priceRange: (p) => priceRange(p),
     variants: (p, _args, ctx) => variantsOf(p, ctx, { activeOnly: false }),
   },
@@ -123,6 +141,7 @@ export const catalogueResolvers: Resolvers = {
     priceOverride: ({ variant }) => variant.price,
     compareAtPriceOverride: ({ variant }) => variant.compareAtPrice,
     costOverride: ({ variant }) => variant.cost,
+    posSku: ({ variant }) => variant.posSku ?? null,
     onHand: ({ variant }) => variant.onHand,
     reserved: ({ variant }) => variant.reserved,
     available: ({ variant }) => availableOf(variant),

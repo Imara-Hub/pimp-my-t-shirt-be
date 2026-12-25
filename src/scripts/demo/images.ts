@@ -164,18 +164,14 @@ function design(key: DesignKey, ink: string, accent: string): string {
   }
 }
 
-/** The outline of a shirt (1000 x 1000). `long` adds long sleeves. */
-function shirtPath(long: boolean): string {
-  return long
-    ? 'M330 130 L405 100 Q500 165 595 100 L670 130 L800 200 L905 700 L815 725 L720 380 L720 905 L280 905 L280 380 L185 725 L95 700 L200 200 Z'
-    : 'M330 130 L405 100 Q500 165 595 100 L670 130 L885 245 L812 410 L720 368 L720 905 L280 905 L280 368 L188 410 L115 245 Z';
-}
+/** The outline of a short-sleeved shirt (1000 x 1000). */
+const SHIRT_PATH =
+  'M330 130 L405 100 Q500 165 595 100 L670 130 L885 245 L812 410 L720 368 L720 905 L280 905 L280 368 L188 410 L115 245 Z';
 
 export interface ShirtOptions {
   hex: string;
   side?: 'front' | 'back';
   design?: DesignKey | null;
-  long?: boolean;
   /** Draws a collar line like a polo or V-neck. */
   vNeck?: boolean;
   background?: string;
@@ -202,8 +198,8 @@ export function shirtSvg(o: ShirtOptions): string {
       </linearGradient>
     </defs>
     <ellipse cx="500" cy="935" rx="300" ry="26" fill="#000000" opacity="0.10"/>
-    <path d="${shirtPath(Boolean(o.long))}" fill="${o.hex}" stroke="${edge}" stroke-width="6" stroke-linejoin="round"/>
-    <path d="${shirtPath(Boolean(o.long))}" fill="url(#fold)"/>
+    <path d="${SHIRT_PATH}" fill="${o.hex}" stroke="${edge}" stroke-width="6" stroke-linejoin="round"/>
+    <path d="${SHIRT_PATH}" fill="url(#fold)"/>
     ${neck.replace('EDGE', edge)}
     <path d="M300 640 q30 120 10 250 M700 600 q-25 140 -5 290" fill="none" stroke="#000" stroke-opacity="0.06" stroke-width="10"/>
     ${o.design ? `<g opacity="0.96">${design(o.design, ink, accent)}</g>` : ''}`;

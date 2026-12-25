@@ -15,6 +15,8 @@ export const StockMovementType = {
   RELEASE: 'RELEASE',
   /** Left the shelf: shipped, picked up, printing started (on hand - and reserved -). */
   COMMIT: 'COMMIT',
+  /** The POS's stock changed (a till sale, a delivery, a print order): what changed, applied here. */
+  POS_SYNC: 'POS_SYNC',
 } as const;
 export type StockMovementType = (typeof StockMovementType)[keyof typeof StockMovementType];
 

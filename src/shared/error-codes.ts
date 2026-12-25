@@ -161,6 +161,12 @@ export const ErrorCode = {
   QUERY_TOO_COMPLEX: 'QUERY_TOO_COMPLEX',
   /** A request with the refresh cookie came from an origin that is not allowed. */
   CSRF_REJECTED: 'CSRF_REJECTED',
+
+  // POS link (products and stock come from the shop's POS)
+  /** This comes from the POS (name, price, cost, sizes, colours, stock): change it there. */
+  POS_MANAGED: 'POS_MANAGED',
+  /** The POS did not answer or refused; the shop keeps its last copy (details: reason). */
+  POS_UNAVAILABLE: 'POS_UNAVAILABLE',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

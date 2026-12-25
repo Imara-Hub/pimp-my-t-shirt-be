@@ -39,7 +39,7 @@ export const COLOURS: Record<string, DemoColour> = Object.fromEntries(
   ).map(([key, sw, en, family, hex]) => [key, { key, sw, en, family, hex }]),
 );
 
-export type CategoryKey = 'PLAIN' | 'PRINTED' | 'OVERSIZED' | 'LONG' | 'HOLIDAY';
+export type CategoryKey = 'PLAIN' | 'PRINTED' | 'OVERSIZED' | 'HOLIDAY';
 
 export interface DemoCategory {
   key: CategoryKey;
@@ -81,15 +81,6 @@ export const CATEGORIES: DemoCategory[] = [
     active: true,
   },
   {
-    key: 'LONG',
-    sw: 'Mikono mirefu',
-    en: 'Long sleeve',
-    descriptionSw: 'Kwa jioni zenye baridi na safari.',
-    descriptionEn: 'For cool evenings and travel.',
-    background: '#ede7f6',
-    active: true,
-  },
-  {
     key: 'HOLIDAY',
     sw: 'Msimu wa sikukuu',
     en: 'Holiday season',
@@ -110,7 +101,6 @@ export interface DemoProduct {
   colours: string[];
   sizes: Size[];
   design?: DesignKey;
-  long?: boolean;
   vNeck?: boolean;
   status?: 'DRAFT' | 'ARCHIVED';
   descriptionSw: string;
@@ -276,45 +266,6 @@ export const PRODUCTS: DemoProduct[] = [
     en: 'Oversized Mama Afrika Tee',
     category: 'OVERSIZED',
     sizes: OVERSIZED_SIZES,
-  }),
-  // Long sleeve.
-  plain(
-    'Fulana ya Mikono Mirefu',
-    'Long Sleeve Tee',
-    26_000,
-    ['black', 'white', 'navy', 'maroon'],
-    {
-      category: 'LONG',
-      long: true,
-    },
-  ),
-  plain(
-    'Fulana Nzito ya Mikono Mirefu',
-    'Heavy Long Sleeve',
-    32_000,
-    ['charcoal', 'olive', 'beige'],
-    {
-      category: 'LONG',
-      long: true,
-    },
-  ),
-  printed('KILIMANJARO', 35_000, ['navy', 'black'], {
-    sw: 'Kilimanjaro Mikono Mirefu',
-    en: 'Kilimanjaro Long Sleeve',
-    category: 'LONG',
-    long: true,
-  }),
-  printed('SERENGETI', 35_000, ['olive', 'brown'], {
-    sw: 'Serengeti Mikono Mirefu',
-    en: 'Serengeti Long Sleeve',
-    category: 'LONG',
-    long: true,
-  }),
-  printed('SWAHILI_COAST', 34_000, ['white', 'sky'], {
-    sw: 'Pwani Mikono Mirefu',
-    en: 'Swahili Coast Long Sleeve',
-    category: 'LONG',
-    long: true,
   }),
   // Not on sale: drafts and archived (the dashboard shows them, the shop does not).
   printed('SIMBA', 36_000, ['red', 'white'], {

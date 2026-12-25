@@ -5,15 +5,23 @@
  * - the database is a brand-new in-memory MongoDB replica set, created for this run and thrown away after;
  * - the server gets that URI explicitly (your .env is not loaded), and the run refuses any
  *   non-local host or a database name that does not end in `_test`.
+ *
+ * The POS folder needs the catalogue to come from a POS, which every other folder does not (they
+ * make products by hand). So it runs afterwards on a second server, with its own fresh database,
+ * connected to a fake POS on this computer. The real POS is never called.
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import newman from 'newman';
+import { FAKE_POS_KEY, FakePos } from '../../test/helpers/fake-pos.js';
 import { freePort, ROOT, seedTestDb, startTestApi, startTestDb } from './test-server.js';
 
 const DB_NAME = 'pimp_api_test';
+const POS_DB_NAME = 'pimp_api_pos_test';
+/** The folder that runs against the fake POS. */
+const POS_FOLDER = '21 POS catalogue';
 const COLLECTION = join(ROOT, 'postman', 'pimp-my-t-shirt.postman_collection.json');
 const ENVIRONMENT = join(ROOT, 'postman', 'local.postman_environment.example.json');
 
@@ -66,7 +74,12 @@ async function storageSettings(baseUrl: string, dir: string): Promise<Record<str
   return s3;
 }
 
-function runNewman(baseUrl: string): Promise<boolean> {
+function folderNames(): string[] {
+  const collection = JSON.parse(readFileSync(COLLECTION, 'utf8')) as { item: { name: string }[] };
+  return collection.item.map((f) => f.name);
+}
+
+function runNewman(baseUrl: string, folders: string[]): Promise<boolean> {
   const collection = JSON.parse(readFileSync(COLLECTION, 'utf8')) as object;
   const environment = JSON.parse(readFileSync(ENVIRONMENT, 'utf8')) as object;
   return new Promise((resolve) => {
@@ -74,6 +87,7 @@ function runNewman(baseUrl: string): Promise<boolean> {
       {
         collection,
         environment,
+        folder: folders,
         envVar: [
           { key: 'baseUrl', value: baseUrl },
           { key: 'ownerEmail', value: TEST_OWNER.email },
@@ -95,7 +109,63 @@ function runNewman(baseUrl: string): Promise<boolean> {
   });
 }
 
+/** A small POS shop: a round neck and an oversized, in black and white, M to XL. */
+function fakePosShop(pos: FakePos): void {
+  const grid = {
+    colours: [
+      ['Black', 'BLACK'],
+      ['White', 'WHITE'],
+    ] as const,
+    sizes: ['M', 'L', 'XL'],
+    onHand: 20,
+    reserved: (n: number) => (n % 3 === 0 ? 1 : 0),
+  };
+  pos.shirt({ id: 'pos-p1', code: 'RN1', name: 'Round neck', price: 15_000, cost: 8_000 }, grid);
+  pos.shirt(
+    { id: 'pos-p2', code: 'OV1', name: 'Oversized', type: 'OVERSIZED', price: 25_000 },
+    grid,
+  );
+}
+
+/** The POS folder on its own server and database, connected to the fake POS. */
+async function runPosFolder(): Promise<boolean> {
+  const pos = new FakePos();
+  await pos.start();
+  fakePosShop(pos);
+  const db = await startTestDb(POS_DB_NAME);
+  let api: Awaited<ReturnType<typeof startTestApi>> | undefined;
+  const storageDir = await mkdtemp(join(tmpdir(), 'pmt-test-api-pos-storage-'));
+  try {
+    await seedTestDb(db.uri, TEST_OWNER);
+    const port = await freePort();
+    log(`starting a second API on port ${port}, connected to a fake POS`);
+    api = await startTestApi({
+      uri: db.uri,
+      port,
+      extraEnv: {
+        STORAGE_DRIVER: 'local',
+        LOCAL_STORAGE_DIR: storageDir,
+        LOCAL_STORAGE_BASE_URL: `http://127.0.0.1:${port}`,
+        POS_API_URL: pos.url,
+        POS_API_KEY: FAKE_POS_KEY,
+      },
+    });
+    return await runNewman(api.baseUrl, [POS_FOLDER]);
+  } finally {
+    if (api?.isAlive()) api.process.kill();
+    await db.stop();
+    await pos.stop();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<number> {
+  // `yarn test:api --pos-only`: just the POS folder (quicker while working on it).
+  if (process.argv.includes('--pos-only')) {
+    const passed = await runPosFolder();
+    log(passed ? 'all Postman requests passed' : 'some Postman requests FAILED');
+    return passed ? 0 : 1;
+  }
   log('starting a fresh in-memory MongoDB replica set');
   const db = await startTestDb(DB_NAME);
 
@@ -108,11 +178,19 @@ async function main(): Promise<number> {
   try {
     const storageEnv = await storageSettings(`http://127.0.0.1:${port}`, storageDir);
     log(`starting the API on port ${port}`);
-    api = await startTestApi({ uri: db.uri, port, extraEnv: storageEnv });
+    // Every folder but the POS one: their catalogue is made by hand (no POS connected).
+    api = await startTestApi({ uri: db.uri, port, extraEnv: { ...storageEnv, POS_API_URL: '' } });
     log('server is healthy, running the Postman collection');
-    const passed = await runNewman(api.baseUrl);
-    log(passed ? 'all Postman requests passed' : 'some Postman requests FAILED');
-    return passed ? 0 : 1;
+    const passed = await runNewman(
+      api.baseUrl,
+      folderNames().filter((f) => f !== POS_FOLDER),
+    );
+    api.process.kill();
+    log(`running "${POS_FOLDER}"`);
+    const posPassed = await runPosFolder();
+    const all = passed && posPassed;
+    log(all ? 'all Postman requests passed' : 'some Postman requests FAILED');
+    return all ? 0 : 1;
   } finally {
     if (api?.isAlive()) api.process.kill();
     await db.stop();

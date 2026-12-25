@@ -171,7 +171,9 @@ type CatalogueVariant {
   priceOverride: Int
   compareAtPriceOverride: Int
   costOverride: Int @staff(roles: [OWNER, MANAGER])
-  "On the shelf for online sales."
+  "The POS SKU it sells (for a printed design, the plain shirt's). Null when not from the POS."
+  posSku: String
+  "On the shelf: the POS's stock when it comes from the POS."
   onHand: Int!
   "Held for orders."
   reserved: Int!
@@ -185,6 +187,20 @@ type CatalogueVariant {
   updatedAt: DateTime!
 }
 
+"Where a product comes from in the POS. Name, price, cost, sizes, colours and stock are changed there."
+type PosProductLink {
+  "e.g. RN1"
+  code: String!
+  "e.g. ROUND_NECK, OVERSIZED"
+  type: String!
+  "The POS name (the product's name in both languages)."
+  name: String!
+  "False: switched off (or unpriced) in the POS, so off sale here too."
+  onSale: Boolean!
+  "The last time the sync read it."
+  syncedAt: DateTime!
+}
+
 "A product as staff see it, in any status."
 type CatalogueProduct {
   id: ID!
@@ -193,8 +209,17 @@ type CatalogueProduct {
   previousSlugs: [String!]!
   name: LocalizedText!
   description: LocalizedText
-  category: Category!
+  "Null for a product the POS sync made that is not placed in a category yet (it cannot be published)."
+  category: Category
   status: ProductStatus!
+  "Set when it comes from the POS: name, price, cost, sizes, colours and stock are changed there (POS_MANAGED here)."
+  pos: PosProductLink
+  "A printed-on-demand design: the plain POS shirt it is printed on (its sizes, colours and stock)."
+  printBase: CatalogueProduct
+  "A printed design's price is its plain shirt's POS price + this (TZS)."
+  printFee: Int
+  "True while the POS has it off sale: it was published and goes back on the storefront by itself."
+  hiddenByPos: Boolean!
   "Default prices for the variants, in whole TZS."
   price: Int!
   compareAtPrice: Int
@@ -256,7 +281,28 @@ input CreateProductInput {
   cost: Int
 }
 
-"Leave a field out to keep it. Null clears description, compareAtPrice or cost."
+"""
+A printed-on-demand design, printed on a plain POS shirt when ordered: it has the shirt's sizes, colours
+and stock, and costs the shirt's POS price + printFee.
+"""
+input CreatePrintedProductInput {
+  "The plain POS shirt (a product with `pos`)."
+  baseProductId: ID!
+  name: LocalizedTextInput!
+  description: LocalizedTextInput
+  categoryId: ID
+  "Made from the English name when left out."
+  slug: String
+  "TZS added to the shirt's price."
+  printFee: Int!
+  "Must be more than the price."
+  compareAtPrice: Int
+}
+
+"""
+Leave a field out to keep it. Null clears description, compareAtPrice or cost. For a product from the POS,
+name, price and cost are POS_MANAGED; for a printed design, price and cost are (change printFee).
+"""
 input UpdateProductInput {
   name: LocalizedTextInput
   description: LocalizedTextInput
@@ -266,6 +312,8 @@ input UpdateProductInput {
   price: Int
   compareAtPrice: Int
   cost: Int
+  "Printed designs only: TZS added to the plain shirt's price."
+  printFee: Int
 }
 
 input ProductColourInput {
@@ -332,8 +380,11 @@ extend type Mutation {
   createCategory(input: CreateCategoryInput!): Category! @staff(roles: [MANAGER])
   updateCategory(id: ID!, input: UpdateCategoryInput!): Category! @staff(roles: [MANAGER])
 
-  "Starts as DRAFT."
+  "Starts as DRAFT. POS_MANAGED when the POS is connected: products come from it."
   createProduct(input: CreateProductInput!): CatalogueProduct! @staff(roles: [MANAGER])
+  "A printed-on-demand design on a plain POS shirt. Starts as DRAFT."
+  createPrintedProduct(input: CreatePrintedProductInput!): CatalogueProduct!
+    @staff(roles: [MANAGER])
   updateProduct(id: ID!, input: UpdateProductInput!): CatalogueProduct! @staff(roles: [MANAGER])
   "PUBLISHED needs an active category, an active variant and a photo (PRODUCT_INCOMPLETE)."
   setProductStatus(id: ID!, status: ProductStatus!): CatalogueProduct! @staff(roles: [MANAGER])

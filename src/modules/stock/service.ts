@@ -238,6 +238,94 @@ async function auditStaffChange(
   );
 }
 
+/** A variant selling POS stock is counted in the POS only: received, counted and written off there. */
+function refusePosStock(variant: Pick<VariantRecord, 'posVariantId'> | null): void {
+  if (variant?.posVariantId) {
+    throw new AppError(
+      ErrorCode.POS_MANAGED,
+      'This stock is counted in the POS: receive, count or write it off there',
+    );
+  }
+}
+
+async function refusePosVariant(id: Types.ObjectId, session: ClientSession): Promise<void> {
+  refusePosStock(
+    await VariantModel.findById(id, { posVariantId: 1 }, { session }).lean<
+      Pick<VariantRecord, 'posVariantId'>
+    >(),
+  );
+}
+
+// --- POS stock (the sync) ---------------------------------------------------------------------
+
+/**
+ * Applies what changed in the POS since the last sync to a variant selling POS stock: on hand and
+ * reserved move by the POS's changes (a till sale, a delivery, a print order), so this shop's own
+ * holds stay counted. Neither goes below zero, and on hand never below reserved (rule 4): if the till
+ * sold shirts this shop was holding, on hand stays at the holds (logged, so staff can check the
+ * shelf) until they are confirmed or released. The first sync of a variant takes the POS numbers as
+ * they are. Recorded as a POS_SYNC movement (rule 5); nothing is written when nothing changed. Runs in
+ * the sync's transaction; the condition on the last seen POS numbers makes two syncs at once apply a
+ * change only once.
+ */
+export async function applyPosStock(
+  variant: VariantRecord,
+  pos: { onHand: number; reserved: number },
+  session: ClientSession,
+): Promise<VariantRecord> {
+  const first = variant.posOnHand == null || variant.posReserved == null;
+  const onHandChange = first ? pos.onHand - variant.onHand : pos.onHand - variant.posOnHand!;
+  const reservedChange = first
+    ? pos.reserved - variant.reserved
+    : pos.reserved - variant.posReserved!;
+  if (onHandChange === 0 && reservedChange === 0) {
+    if (first) {
+      await VariantModel.updateOne(
+        { _id: variant._id },
+        { $set: { posOnHand: pos.onHand, posReserved: pos.reserved } },
+        { session },
+      );
+    }
+    return variant;
+  }
+  const after = await VariantModel.findOneAndUpdate(
+    {
+      _id: variant._id,
+      posOnHand: variant.posOnHand ?? null,
+      posReserved: variant.posReserved ?? null,
+    },
+    [
+      { $set: { reserved: { $max: [0, { $add: ['$reserved', reservedChange] }] } } },
+      {
+        $set: {
+          // The stage above already moved reserved: on hand never goes below it.
+          onHand: { $max: ['$reserved', { $add: ['$onHand', onHandChange] }] },
+          posOnHand: pos.onHand,
+          posReserved: pos.reserved,
+        },
+      },
+    ],
+    { returnDocument: 'after', session, updatePipeline: true },
+  ).lean<VariantRecord>();
+  // Another sync applied this change first.
+  if (!after) return variant;
+  if (after.onHand > variant.onHand + onHandChange) {
+    logger.warn(
+      { variantId: after._id.toHexString(), sku: after.sku, heldOnline: after.reserved },
+      'The POS sold stock this shop holds: check the shelf',
+    );
+  }
+  await recordMovement(
+    StockMovementType.POS_SYNC,
+    after,
+    { onHand: after.onHand - variant.onHand, reserved: after.reserved - variant.reserved },
+    SYSTEM_ACTOR,
+    { reason: 'POS' },
+    session,
+  );
+  return after;
+}
+
 // --- staff changes (OWNER, MANAGER) -----------------------------------------------------------
 
 /** Adds stock to the shelf. Audited and recorded as a RECEIVE movement. */
@@ -253,6 +341,7 @@ export async function receiveStockIn(
 ): Promise<VariantView> {
   const input = parseInput(ReceiveInput, rawInput);
   const id = new Types.ObjectId(input.variantId);
+  await refusePosVariant(id, session);
   const after = await updateVariantIf(id, {}, { $inc: { onHand: input.quantity } }, session);
   if (!after) throw notFound('Variant');
   await recordMovement(
@@ -286,6 +375,7 @@ export async function adjustStock(actor: Actor, rawInput: unknown): Promise<Vari
   return withTransaction(async (session) => {
     const before = await VariantModel.findById(id, null, { session }).lean<VariantRecord>();
     if (!before) throw notFound('Variant');
+    refusePosStock(before);
     if (counted === before.onHand) return viewOf(before, session);
     const after = await updateVariantIf(
       id,
@@ -318,6 +408,7 @@ export async function writeOffStock(actor: Actor, rawInput: unknown): Promise<Va
   const input = parseInput(WriteOffInput, rawInput);
   const id = new Types.ObjectId(input.variantId);
   return withTransaction(async (session) => {
+    await refusePosVariant(id, session);
     const after = await updateVariantIf(
       id,
       availableAtLeast(input.quantity),
