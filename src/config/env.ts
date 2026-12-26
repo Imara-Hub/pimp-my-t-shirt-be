@@ -83,11 +83,17 @@ const EnvSchema = z
     // Phone confirmation and SMS (Feature 7)
     /** Key for hashing SMS confirmation codes (HMAC); codes are never stored in clear text. */
     OTP_SECRET: z.string().min(32, { message: 'must be at least 32 characters' }),
-    /** console: prints SMS in the server console (development and tests only). */
-    SMS_DRIVER: z.enum(['console']).default('console'),
+    /**
+     * console: prints SMS in the server console (development and tests only).
+     * none: no SMS gateway yet. Pay on delivery and at pickup need the SMS code, so they are not offered.
+     */
+    SMS_DRIVER: z.enum(['console', 'none']).default('console'),
 
-    // Online payments (Feature 11). Only the mock gateway exists until the real one is added.
-    PAYMENT_DRIVER: z.enum(['mock']).default('mock'),
+    /**
+     * Online payments (Feature 11). mock: the test gateway (development and tests only).
+     * none: no gateway yet, so online payment is not offered. With SMS also none, orders are closed.
+     */
+    PAYMENT_DRIVER: z.enum(['mock', 'none']).default('mock'),
 
     // One-time owner sign-up: when set, signUpOwner needs it. In production the sign-up is closed
     // without it (yarn seed:owner still works).
@@ -95,8 +101,22 @@ const EnvSchema = z
       z.string().min(32, { message: 'must be at least 32 characters' }).optional(),
     ),
 
-    // Email (Feature 13). Only the console driver exists until the Resend adapter is added.
-    EMAIL_DRIVER: z.enum(['console']).default('console'),
+    /** Email (Feature 13). console: development and tests only. resend: Resend, with the values below. */
+    EMAIL_DRIVER: z.enum(['console', 'resend']).default('console'),
+    /** Resend API key (re_...). Required with EMAIL_DRIVER=resend. */
+    RESEND_API_KEY: optionalString.pipe(z.string().startsWith('re_').optional()),
+    /** Sender, on a domain verified in Resend, e.g. `Pimp My T-shirt <orders@pimpmytshirt.com>`. */
+    EMAIL_FROM: optionalString.pipe(
+      z
+        .string()
+        .max(200)
+        .regex(/^(?:[^<>]+<[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+>|[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+)$/, {
+          message: 'must be an address, or `Name <address>`',
+        })
+        .optional(),
+    ),
+    /** Optional address replies go to. */
+    EMAIL_REPLY_TO: optionalString.pipe(z.email().optional()),
     // The shop's POS (pimp-be): products, prices and stock come from it. POS_API_URL is its address
     // (e.g. https://pos-api.example.com, no /graphql); POS_API_KEY is its ONLINE_SHOP_API_KEY.
     // Without POS_API_URL the catalogue is managed here by hand (development and tests only).
@@ -124,7 +144,7 @@ const EnvSchema = z
     path: ['BCRYPT_COST'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.SMS_DRIVER !== 'console', {
-    message: 'console SMS is for development only; set a real SMS gateway in production',
+    message: 'console SMS is for development only; set a real SMS gateway, or none, in production',
     path: ['SMS_DRIVER'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.EMAIL_DRIVER !== 'console', {
@@ -132,8 +152,17 @@ const EnvSchema = z
     path: ['EMAIL_DRIVER'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.PAYMENT_DRIVER !== 'mock', {
-    message: 'the mock payment gateway is for development only; set the real gateway in production',
+    message:
+      'the mock payment gateway is for development only; set the real gateway, or none, in production',
     path: ['PAYMENT_DRIVER'],
+  })
+  .refine((env) => env.EMAIL_DRIVER !== 'resend' || env.RESEND_API_KEY !== undefined, {
+    message: 'is required when EMAIL_DRIVER=resend',
+    path: ['RESEND_API_KEY'],
+  })
+  .refine((env) => env.EMAIL_DRIVER !== 'resend' || env.EMAIL_FROM !== undefined, {
+    message: 'is required when EMAIL_DRIVER=resend',
+    path: ['EMAIL_FROM'],
   })
   .refine((env) => env.PAYMENT_DRIVER !== 'mock' || env.MOCK_PAYMENT_WEBHOOK_SECRET !== undefined, {
     message: 'is required when PAYMENT_DRIVER=mock',

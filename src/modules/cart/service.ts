@@ -33,6 +33,7 @@ import { variantPrice } from '../catalogue/pricing.js';
 import { loadSaleViews, type SaleView } from '../catalogue/service.js';
 import { quoteDelivery, type DeliveryQuote } from '../delivery/service.js';
 import { liveLeft, liveOffer, sessionIdForCode, type LiveOffer } from '../live/service.js';
+import { orderingStatus } from '../orders/ordering.js';
 import { availableOf } from '../stock/service.js';
 import { CartModel, type CartLineRecord, type CartRecord } from './model.js';
 
@@ -527,11 +528,17 @@ export async function quoteCartRecord(
 
   const paymentMethods: PaymentMethod[] = [];
   if (lines.length > 0) {
-    paymentMethods.push(PaymentMethod.ONLINE);
+    // Only ways to pay whose gateway exists: online needs the payment gateway, pay on delivery the SMS.
+    const ordering = orderingStatus();
+    if (ordering.onlinePayment) paymentMethods.push(PaymentMethod.ONLINE);
     // A live session can switch pay on delivery off for its prices.
     const liveAllowsPod = !anyLive || offer!.session.payOnDeliveryEnabled;
-    if (delivery?.payOnDeliveryAllowed && liveAllowsPod) {
+    if (ordering.payOnDelivery && delivery?.payOnDeliveryAllowed && liveAllowsPod) {
       paymentMethods.push(PaymentMethod.PAY_ON_DELIVERY);
+    }
+    if (!ordering.ordersOpen) issues.push(issue(CartIssueCode.ORDERS_CLOSED, null));
+    else if (delivery && paymentMethods.length === 0) {
+      issues.push(issue(CartIssueCode.NO_PAYMENT_METHOD, null));
     }
   }
   return {

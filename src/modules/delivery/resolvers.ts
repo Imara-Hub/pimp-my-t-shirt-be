@@ -1,5 +1,6 @@
 import type { Resolvers } from '../../graphql/generated/resolvers-types.js';
 import { actorFrom } from '../../graphql/require-staff.js';
+import { orderingStatus } from '../orders/ordering.js';
 import * as delivery from './service.js';
 
 export const deliveryResolvers: Resolvers = {
@@ -15,7 +16,9 @@ export const deliveryResolvers: Resolvers = {
     pickup: ({ settings }) => ({
       enabled: settings.pickupEnabled,
       address: settings.pickupEnabled ? settings.pickupAddress : null,
-      payAtPickupAvailable: settings.pickupEnabled && settings.payOnDeliveryEnabled,
+      // Paying at pickup needs the SMS code, so also an SMS gateway.
+      payAtPickupAvailable:
+        settings.pickupEnabled && settings.payOnDeliveryEnabled && orderingStatus().payOnDelivery,
     }),
     freeDeliveryMinAmount: ({ settings }) => settings.freeDeliveryMinAmount,
   },

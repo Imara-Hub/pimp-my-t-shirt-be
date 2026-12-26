@@ -302,6 +302,11 @@ const OPERATIONS: Operation[] = [
     source: 'mutation { acceptCartChanges(token: "x") { total } }',
   },
   {
+    field: 'Query.ordering',
+    roles: [],
+    source: '{ ordering { ordersOpen } }',
+  },
+  {
     field: 'Query.trackOrder',
     roles: [],
     source: '{ trackOrder(publicCode: "AAAAAAAA", phone: "0712345678") { status } }',

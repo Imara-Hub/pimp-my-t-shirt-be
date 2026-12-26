@@ -19,6 +19,10 @@ enum CartIssueCode {
   LIVE_SOLD_OUT
   "The cart's discount code can no longer be used: see discountRefusal. Remove it to check out."
   DISCOUNT_UNAVAILABLE
+  "Orders are not open yet (catalogue only). See the ordering query."
+  ORDERS_CLOSED
+  "No way to pay for this cart now: pay on delivery is off for this delivery choice (or live session) and online payment is not available yet."
+  NO_PAYMENT_METHOD
 }
 
 "Something the buyer must see or fix before checkout."

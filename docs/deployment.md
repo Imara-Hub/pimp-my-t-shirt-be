@@ -2,17 +2,34 @@
 
 How to run the API in production. Backups are in [backup-and-restore.md](backup-and-restore.md).
 
-## Before the first launch
+## Before the first launch: catalogue only until the gateways are in
 
-These are not built yet, and the server **refuses to start in production** without them:
+The real SMS and payment gateways are not built yet (each needs your account and its official docs).
+Until then the API can run in production with them **off**:
 
-| Missing              | Variable         | What is needed                                            |
-| -------------------- | ---------------- | --------------------------------------------------------- |
-| Real SMS gateway     | `SMS_DRIVER`     | Your SMS account, then an adapter built from its docs     |
-| Real payment gateway | `PAYMENT_DRIVER` | Your gateway account, then an adapter built from its docs |
-| Resend email         | `EMAIL_DRIVER`   | A Resend account and a verified sender domain             |
+| Variable         | Production value now | Effect                                                                                    |
+| ---------------- | -------------------- | ----------------------------------------------------------------------------------------- |
+| `SMS_DRIVER`     | `none`               | Pay on delivery and at pickup are not offered (they need the SMS code).                   |
+| `PAYMENT_DRIVER` | `none`               | Online payment and custom DTF orders are not offered; payment webhooks answer 404.        |
+| `EMAIL_DRIVER`   | `resend`             | Emails go out through Resend (`RESEND_API_KEY`, `EMAIL_FROM`, optional `EMAIL_REPLY_TO`). |
 
-The console SMS, console email and mock payment gateway exist only for development and tests.
+With both gateways off, **orders are closed**: the public `ordering` query answers
+`ordersOpen: false`, the cart quote shows the `ORDERS_CLOSED` issue and `placeOrder` refuses with
+`ORDERS_CLOSED` before anything is held in the POS. The storefront shows the catalogue and "Orders
+open soon". When a gateway is added and its driver set, orders open by themselves (SMS alone opens pay
+on delivery and pickup; the payment gateway alone opens online payment).
+
+The console SMS, console email and mock payment gateway exist only for development and tests and are
+refused in production.
+
+### Resend
+
+1. Create a Resend account and add the domain (e.g. `pimpmytshirt.com`). Add the DNS records Resend
+   shows in Cloudflare (DNS only), and wait until Resend shows the domain as verified.
+2. Create an API key with sending access only. Put it in `RESEND_API_KEY` on the host, never in git.
+3. Set `EMAIL_FROM` to an address on the verified domain, e.g. `Pimp My T-shirt <orders@pimpmytshirt.com>`.
+4. Emails are sent by the outbox job with its retries; each one carries its outbox id as Resend's
+   idempotency key, so a retry is not delivered twice. Logs show Resend's error name and status only.
 
 ## What you need
 
@@ -64,6 +81,19 @@ never from a file in the repo. In production:
 - Health check: `GET /health`. It answers `200 {"status":"ok"}` when the database is reachable and
   `503` while the server is shutting down, so the load balancer stops sending traffic first.
 - In production the API sends HSTS (`max-age` 1 year, `includeSubDomains`). Only serve it over HTTPS.
+
+## Render
+
+1. **New → Web Service** from the repo, branch `main`, **Docker** runtime (the Dockerfile at the root).
+2. **Instance type Starter or above**, not Free: a free service sleeps when idle, and the background
+   jobs (expiring holds, POS sync every 30 s, sending messages) stop while it sleeps.
+3. **Region Frankfurt**, near the POS backend and the database.
+4. **Health check path** `/health`.
+5. **Environment**: every variable from the table above, with `NODE_ENV=production` (the image sets it)
+   and `TRUST_PROXY=1` (Render's proxy). Render sets `PORT`; the server listens on it.
+6. **Custom domain** (e.g. `api.pimpmytshirt.com`): add it in Render, then a CNAME to the
+   `….onrender.com` address in Cloudflare with the proxy **off (DNS only)**. Cloudflare's proxy would
+   add a second proxy in front of the app, and `TRUST_PROXY=1` would then let buyers fake their IP.
 
 ## Graceful shutdown
 
@@ -171,7 +201,8 @@ On Atlas, create the same custom role under Database Access, Custom Roles.
 
 ## Launch checklist
 
-1. The real SMS gateway, payment gateway and Resend adapters are in, and their production keys are set.
+1. Resend set up (`EMAIL_DRIVER=resend`). `SMS_DRIVER` and `PAYMENT_DRIVER` are the real gateways, or
+   `none` for a catalogue-only launch.
 2. MongoDB replica set ready, app user created, backups scheduled (see the backup guide).
 3. R2 buckets, custom domain and CORS rules set.
 4. `CORS_ORIGINS`, `TRUST_PROXY`, `SETUP_TOKEN`, `POS_API_URL` / `POS_API_KEY` and new random secrets set.

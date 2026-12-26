@@ -51,6 +51,7 @@ import { quoteDelivery } from '../delivery/service.js';
 import { alertStaff, notifyBuyer, type BuyerSubject } from '../notifications/service.js';
 import { onOrderMoved, onOrderMoving, onOrderRevive } from '../orders/hooks.js';
 import { OrderModel, type OrderLineRecord, type OrderRecord } from '../orders/model.js';
+import { requireOnlinePayment } from '../orders/ordering.js';
 import { cancelOrder } from '../orders/processing.js';
 import { newOrderRecord } from '../orders/service.js';
 import { clearStalePrompt, startPayment } from '../payments/service.js';
@@ -184,6 +185,8 @@ export async function submitCustomOrder(
   meta: RequestMeta,
 ): Promise<CustomOrderRecord> {
   await customLimits.submitsByIp.hit(ipKey(meta.ip));
+  // Custom orders are paid online only: none are taken before the payment gateway is in.
+  requireOnlinePayment();
   const input = parseInput(SubmitInput, rawInput);
   const productId = new Types.ObjectId(input.productId);
   const colourId = new Types.ObjectId(input.colourId);
@@ -687,6 +690,7 @@ export async function payCustomOrder(
   meta: RequestMeta,
 ): Promise<CustomOrderRecord> {
   await customLimits.actionsByIp.hit(ipKey(meta.ip));
+  requireOnlinePayment();
   const input = parseInput(PayInput, rawInput);
   const found = await buyerCustom(input.publicCode, input.phone);
   // POS mode: the shirts are held in the POS first (kept only if this call makes the order).
