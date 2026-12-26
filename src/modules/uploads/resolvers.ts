@@ -1,4 +1,5 @@
-import type { Resolvers } from '../../graphql/generated/resolvers-types.js';
+import { requestMeta } from '../../graphql/context.js';
+import type { ImageUploadPurpose, Resolvers } from '../../graphql/generated/resolvers-types.js';
 import { actorFrom } from '../../graphql/require-staff.js';
 import type { PresignedUpload } from '../../providers/storage/types.js';
 import * as uploadsService from './service.js';
@@ -18,15 +19,22 @@ export const uploadsResolvers: Resolvers = {
     completeImageUpload: (_parent, { uploadId }, ctx) =>
       uploadsService.completeImageUpload(actorFrom(ctx), uploadId),
     requestDesignUpload: async (_parent, { input }, ctx) => {
-      const target = await uploadsService.requestDesignUpload(input, { ip: ctx.http.ip });
+      const target = await uploadsService.requestDesignUpload(input, requestMeta(ctx));
       return { ...target, headers: headerList(target) };
     },
     completeDesignUpload: (_parent, args, ctx) =>
-      uploadsService.completeDesignUpload(args, { ip: ctx.http.ip }),
+      uploadsService.completeDesignUpload(args, requestMeta(ctx)),
+    requestPreviewUpload: async (_parent, { input }, ctx) => {
+      const target = await uploadsService.requestPreviewUpload(actorFrom(ctx), input);
+      return { ...target, headers: headerList(target) };
+    },
+    completePreviewUpload: (_parent, { uploadId }) =>
+      uploadsService.completePreviewUpload(uploadId),
   },
   ImageUpload: {
     id: (u) => u._id.toString(),
-    purpose: (u) => (u.purpose === 'SHOP_LOGO' ? 'SHOP_LOGO' : 'PRODUCT_PHOTO'),
+    // Image uploads only (designs and previews are DesignUpload), whose purposes are the enum's.
+    purpose: (u) => u.purpose as ImageUploadPurpose,
     url: (u) => uploadsService.imageUrls(u).url,
     thumbnailUrl: (u) => uploadsService.imageUrls(u).thumbnailUrl,
   },

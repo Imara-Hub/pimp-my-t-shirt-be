@@ -14,6 +14,7 @@ const valid = {
   MONGODB_URI: 'mongodb://localhost:27017/pimp_dev?directConnection=true',
   JWT_ACCESS_SECRET: 'x'.repeat(32),
   OTP_SECRET: 'o'.repeat(32),
+  MOCK_PAYMENT_WEBHOOK_SECRET: 'm'.repeat(32),
   ...s3,
 };
 
@@ -32,6 +33,8 @@ describe('env validation', () => {
       BCRYPT_COST: 12,
       COOKIE_SAMESITE: 'none',
       COOKIE_SECURE: true,
+      CORS_ORIGINS: ['http://localhost:3000'],
+      TRUST_PROXY: 0,
       STORAGE_DRIVER: 's3',
       ...s3,
       S3_REGION: 'auto',
@@ -39,15 +42,62 @@ describe('env validation', () => {
       LOCAL_STORAGE_DIR: '.storage',
       OTP_SECRET: valid.OTP_SECRET,
       SMS_DRIVER: 'console',
+      PAYMENT_DRIVER: 'mock',
+      EMAIL_DRIVER: 'console',
+      MOCK_PAYMENT_WEBHOOK_SECRET: valid.MOCK_PAYMENT_WEBHOOK_SECRET,
     });
   });
 
   it('local storage needs no S3 settings outside production', () => {
-    const { MONGODB_URI, JWT_ACCESS_SECRET, OTP_SECRET } = valid;
+    const { MONGODB_URI, JWT_ACCESS_SECRET, OTP_SECRET, MOCK_PAYMENT_WEBHOOK_SECRET } = valid;
     expect(
-      parseEnv({ MONGODB_URI, JWT_ACCESS_SECRET, OTP_SECRET, STORAGE_DRIVER: 'local' })
-        .STORAGE_DRIVER,
+      parseEnv({
+        MONGODB_URI,
+        JWT_ACCESS_SECRET,
+        OTP_SECRET,
+        MOCK_PAYMENT_WEBHOOK_SECRET,
+        STORAGE_DRIVER: 'local',
+      }).STORAGE_DRIVER,
     ).toBe('local');
+  });
+
+  it('an empty SETUP_TOKEN means not set (as copied from .env.example)', () => {
+    expect(parseEnv({ ...valid, SETUP_TOKEN: '' }).SETUP_TOKEN).toBeUndefined();
+  });
+
+  it('CORS_ORIGINS is a comma-separated list of bare origins; TRUST_PROXY a number', () => {
+    const env = parseEnv({
+      ...valid,
+      CORS_ORIGINS: ' https://shop.example.co.tz , https://admin.example.co.tz ',
+      TRUST_PROXY: '1',
+    });
+    expect(env.CORS_ORIGINS).toEqual(['https://shop.example.co.tz', 'https://admin.example.co.tz']);
+    expect(env.TRUST_PROXY).toBe(1);
+    expect(parseEnv(valid)).toMatchObject({
+      CORS_ORIGINS: ['http://localhost:3000'],
+      TRUST_PROXY: 0,
+    });
+    expect(() => parseEnv({ ...valid, CORS_ORIGINS: 'https://shop.example.co.tz/path' })).toThrow(
+      EnvError,
+    );
+    expect(() => parseEnv({ ...valid, CORS_ORIGINS: 'shop.example.co.tz' })).toThrow(EnvError);
+    expect(() => parseEnv({ ...valid, TRUST_PROXY: 'true' })).toThrow(EnvError);
+  });
+
+  it('production needs https CORS origins', () => {
+    const message = (source: Record<string, string | undefined>) => {
+      try {
+        parseEnv(source);
+        return '';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    const production = { ...valid, NODE_ENV: 'production' };
+    expect(message(production)).toContain('CORS_ORIGINS');
+    expect(message({ ...production, CORS_ORIGINS: 'https://shop.example.co.tz' })).not.toContain(
+      'CORS_ORIGINS',
+    );
   });
 
   it('coerces PORT from a string', () => {
@@ -71,6 +121,17 @@ describe('env validation', () => {
     ['missing OTP_SECRET', { ...valid, OTP_SECRET: undefined }],
     ['OTP_SECRET shorter than 32 characters', { ...valid, OTP_SECRET: 'short' }],
     ['console SMS in production', { ...valid, NODE_ENV: 'production' }],
+    ['console email in production', { ...valid, NODE_ENV: 'production' }],
+    ['a short SETUP_TOKEN', { ...valid, SETUP_TOKEN: 'short' }],
+    [
+      'the mock payment gateway in production',
+      { ...valid, NODE_ENV: 'production', SMS_DRIVER: 'console' },
+    ],
+    [
+      'mock payments without a webhook secret',
+      { ...valid, MOCK_PAYMENT_WEBHOOK_SECRET: undefined },
+    ],
+    ['a short mock webhook secret', { ...valid, MOCK_PAYMENT_WEBHOOK_SECRET: 'short' }],
     ['non-numeric PORT', { ...valid, PORT: 'abc' }],
     ['PORT out of range', { ...valid, PORT: '70000' }],
     ['unknown NODE_ENV', { ...valid, NODE_ENV: 'staging' }],

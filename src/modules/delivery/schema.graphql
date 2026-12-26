@@ -1,0 +1,114 @@
+enum DeliveryMethod {
+  "To the buyer's address in a delivery zone."
+  DELIVERY
+  "Collected from the shop; always free."
+  PICKUP
+}
+
+"Why pay on delivery (or at pickup) is not offered."
+enum PayOnDeliveryBlock {
+  SHOP_DISABLED
+  ZONE_DISABLED
+  OVER_MAXIMUM
+}
+
+type EstimatedDays {
+  min: Int!
+  max: Int!
+}
+
+type DeliveryZone {
+  id: ID!
+  name: LocalizedText!
+  "The areas it covers."
+  description: LocalizedText
+  "TZS."
+  fee: Int!
+  estimatedDays: EstimatedDays!
+  "Pay on delivery can be chosen here: the zone switch and the shop switch are both on."
+  payOnDeliveryAvailable: Boolean!
+  "The zone's own pay-on-delivery switch (staff)."
+  payOnDelivery: Boolean!
+  active: Boolean!
+  sortOrder: Int!
+}
+
+type PickupOption {
+  "Shop pickup is offered."
+  enabled: Boolean!
+  address: LocalizedText
+  "Pay at pickup can be chosen (shop switch)."
+  payAtPickupAvailable: Boolean!
+}
+
+"What the storefront shows before checkout. Fees here are for display; checkout works them out again."
+type DeliveryOptions {
+  "Active zones, in order."
+  zones: [DeliveryZone!]!
+  pickup: PickupOption!
+  "Delivery is free when the items' subtotal reaches this (TZS). Null: never free."
+  freeDeliveryMinAmount: Int
+}
+
+"The server's delivery price for a subtotal. Fees are never taken from the client."
+type DeliveryQuote {
+  method: DeliveryMethod!
+  "Null for pickup."
+  zoneId: ID
+  zone: DeliveryZone
+  "What the buyer pays for delivery (0 for pickup or free delivery)."
+  fee: Int!
+  "The zone's normal fee, to show what free delivery saved."
+  standardFee: Int!
+  freeDeliveryApplied: Boolean!
+  "Null for pickup."
+  estimatedDays: EstimatedDays
+  "Pay on delivery (or at pickup) may be chosen."
+  payOnDeliveryAllowed: Boolean!
+  "Why not, when it may not."
+  payOnDeliveryBlock: PayOnDeliveryBlock
+}
+
+"Leave estimatedDays.max equal to min for a single day."
+input EstimatedDaysInput {
+  min: Int!
+  max: Int!
+}
+
+input CreateDeliveryZoneInput {
+  name: LocalizedTextInput!
+  description: LocalizedTextInput
+  fee: Int!
+  estimatedDays: EstimatedDaysInput!
+  "Default true."
+  active: Boolean
+  "Default true."
+  payOnDelivery: Boolean
+  "Default 0."
+  sortOrder: Int
+}
+
+"Leave a field out to keep it. Null clears the description."
+input UpdateDeliveryZoneInput {
+  name: LocalizedTextInput
+  description: LocalizedTextInput
+  fee: Int
+  estimatedDays: EstimatedDaysInput
+  active: Boolean
+  payOnDelivery: Boolean
+  sortOrder: Int
+}
+
+extend type Query {
+  deliveryOptions: DeliveryOptions! @public
+  "Every zone, including inactive ones."
+  deliveryZones: [DeliveryZone!]! @staff(roles: [MANAGER, ORDER_STAFF])
+}
+
+extend type Mutation {
+  "Audited as delivery_zone.create."
+  createDeliveryZone(input: CreateDeliveryZoneInput!): DeliveryZone! @staff(roles: [MANAGER])
+  "Audited as delivery_zone.update. Zones are never deleted: set active to false."
+  updateDeliveryZone(id: ID!, input: UpdateDeliveryZoneInput!): DeliveryZone!
+    @staff(roles: [MANAGER])
+}

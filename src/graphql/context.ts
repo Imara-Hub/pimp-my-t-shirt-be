@@ -22,6 +22,11 @@ export interface HttpAccess {
   clearRefreshCookie(): void;
 }
 
+/** What public services need about the caller: the IP, for per-IP rate limits. */
+export interface RequestMeta {
+  ip: string | null;
+}
+
 export interface GraphQLContext {
   requestId: string;
   // No `log` here: Yoga uses `context.log` as its own logger and would then log every expected
@@ -72,3 +77,8 @@ export async function buildContext(
     loaders: createLoaders(),
   };
 }
+
+/** The caller's details for a service call (per-IP limits). */
+export const requestMeta = (ctx: Pick<GraphQLContext, 'http'>): RequestMeta => ({
+  ip: ctx.http.ip,
+});

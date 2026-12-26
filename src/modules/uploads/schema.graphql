@@ -3,6 +3,12 @@ enum ImageUploadPurpose {
   PRODUCT_PHOTO
   "OWNER only."
   SHOP_LOGO
+  "A category's image (OWNER, MANAGER)."
+  CATEGORY_IMAGE
+  "A home page banner, desktop or phone version (OWNER, MANAGER)."
+  BANNER_IMAGE
+  "An info page's image, such as the size guide (OWNER, MANAGER)."
+  PAGE_IMAGE
 }
 
 enum UploadStatus {
@@ -91,7 +97,7 @@ input RequestDesignUploadInput {
 }
 
 extend type Query {
-  "A link valid for 5 minutes to open a customer design. The only way to read one."
+  "A link valid for 5 minutes to open a customer design or a custom-order preview."
   designDownloadUrl(uploadId: ID!): SignedDownload! @staff(roles: [OWNER, MANAGER, PRINT_OPERATOR])
 }
 
@@ -103,4 +109,8 @@ extend type Mutation {
   requestDesignUpload(input: RequestDesignUploadInput!): DesignUploadTarget! @public
   "Checks the real file type. INVALID_FILE_TYPE if it is not PNG, JPEG, WebP or PDF."
   completeDesignUpload(uploadId: ID!, uploadKey: String!): DesignUpload! @public
+  "For the preview of a custom order (private; the buyer sees it through a signed link)."
+  requestPreviewUpload(input: RequestDesignUploadInput!): UploadTarget! @staff(roles: [MANAGER])
+  "Checks the real file type. INVALID_FILE_TYPE if it is not PNG, JPEG, WebP or PDF."
+  completePreviewUpload(uploadId: ID!): DesignUpload! @staff(roles: [MANAGER])
 }

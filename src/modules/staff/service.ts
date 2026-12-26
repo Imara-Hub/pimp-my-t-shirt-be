@@ -5,7 +5,7 @@ import { touchLock } from '../../lib/locks.js';
 import { logger } from '../../lib/logger.js';
 import { isDuplicateKeyError } from '../../lib/mongo-errors.js';
 import { generateTemporaryPassword, hashPassword } from '../../lib/password.js';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { withTransaction } from '../../lib/transactions.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { ErrorCode } from '../../shared/error-codes.js';
@@ -38,14 +38,10 @@ const logActor = (actor: Actor) => (actor.type === 'STAFF' ? actor.staffId : 'sy
 
 export async function listStaff(rawArgs: unknown): Promise<Connection<StaffRecord>> {
   const args = parseInput(ListStaffArgs, rawArgs);
-  const filter: Record<string, unknown> = afterCursorFilter(args.after);
+  const filter: Record<string, unknown> = {};
   if (args.role) filter.role = args.role;
   if (args.status) filter.status = args.status;
-  const rows = await StaffModel.find(filter)
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<StaffRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(StaffModel, filter, args);
 }
 
 export async function getStaff(id: unknown): Promise<StaffRecord | null> {
@@ -61,9 +57,12 @@ export async function insertStaffAudited(
   fields: Pick<StaffRecord, 'email' | 'name' | 'role' | 'mustChangePassword'> & {
     passwordHash: string;
   },
+  /** Runs first in the same transaction (the owner sign-up checks there is no OWNER yet). */
+  before?: (session: ClientSession) => Promise<void>,
 ): Promise<StaffRecord> {
   try {
     return await withTransaction(async (session) => {
+      if (before) await before(session);
       const [created] = await StaffModel.create(
         [
           {

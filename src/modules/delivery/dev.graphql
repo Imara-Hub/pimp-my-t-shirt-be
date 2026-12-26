@@ -1,0 +1,7 @@
+# Development and test only: this file is not loaded when NODE_ENV=production.
+# The cart quote (Feature 9) and checkout (Feature 10) use the same server-side delivery quote.
+
+extend type Query {
+  "Development only. There is no fee input: the price always comes from the server."
+  devQuoteDelivery(method: DeliveryMethod!, zoneId: ID, subtotal: Int!): DeliveryQuote! @public
+}

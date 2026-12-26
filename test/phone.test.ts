@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isSameMobile,
   maskPhone,
   normalizeTzMobile,
   normalizeTzPhone,
@@ -57,5 +58,14 @@ describe('Tanzanian phone numbers', () => {
     expect(zContactPhone.parse('022 212 3456')).toBe('+255222123456');
     expect(zContactPhone.parse('+254 712 345 678')).toBe('+254712345678');
     expect(zContactPhone.safeParse('12345').success).toBe(false);
+  });
+});
+
+describe('isSameMobile', () => {
+  it('matches the stored number in any common form, and nothing else', () => {
+    for (const raw of ['0712345678', '+255712345678', '255 712 345 678'])
+      expect(isSameMobile('+255712345678', raw)).toBe(true);
+    for (const raw of ['0712345679', '', 'abc', null, 712345678])
+      expect(isSameMobile('+255712345678', raw)).toBe(false);
   });
 });

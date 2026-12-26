@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './secret-token.js';
 import mongoose from 'mongoose';
 import { RateLimiterMongo, RateLimiterRes } from 'rate-limiter-flexible';
 import { AppError } from '../graphql/errors.js';
@@ -34,7 +34,7 @@ export class AttemptLimiter {
   }
 
   private static key(raw: string): string {
-    return createHash('sha256').update(raw).digest('hex');
+    return sha256Hex(raw);
   }
 
   /** Counts one attempt. Throws TOO_MANY_REQUESTS when the key has used up its attempts. */
@@ -59,3 +59,6 @@ export class AttemptLimiter {
     await this.store.delete(AttemptLimiter.key(rawKey));
   }
 }
+
+/** The rate-limit key for a client IP; requests without one share a single key. */
+export const ipKey = (ip: string | null | undefined): string => ip ?? 'unknown-ip';

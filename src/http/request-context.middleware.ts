@@ -8,12 +8,14 @@ export const requestContext: RequestHandler = (req, res, next) => {
   res.setHeader('X-Request-Id', requestId);
   res.locals.requestId = requestId;
   const started = process.hrtime.bigint();
+  // Read now: a router mounted at /graphql shortens req.path to "/" for its handlers.
+  const path = req.path;
 
   res.on('finish', () => {
     const ms = Number(process.hrtime.bigint() - started) / 1e6;
     // Path only, never the query string (it could carry codes or phone numbers).
     logger.info(
-      { requestId, method: req.method, path: req.path, status: res.statusCode, ms: Math.round(ms) },
+      { requestId, method: req.method, path, status: res.statusCode, ms: Math.round(ms) },
       'request',
     );
   });

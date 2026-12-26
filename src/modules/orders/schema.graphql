@@ -1,0 +1,371 @@
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PACKED
+  SHIPPED
+  DELIVERED
+  READY_FOR_PICKUP
+  PICKED_UP
+  EXPIRED
+  CANCELLED
+  DELIVERY_FAILED
+  RETURNED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PENDING
+  PARTIALLY_PAID
+  PAID
+  REFUND_DUE
+  REFUNDED
+}
+
+enum OrderChannel {
+  WEB
+  TIKTOK_LIVE
+}
+
+"What the buyer saw when ordering; later catalogue edits never change it."
+type PublicOrderLine {
+  productName: LocalizedText!
+  colourName: LocalizedText!
+  size: ShirtSize!
+  sku: String!
+  unitPrice: Int!
+  quantity: Int!
+  lineTotal: Int!
+}
+
+type OrderLine {
+  variantId: ID!
+  productId: ID!
+  productName: LocalizedText!
+  colourName: LocalizedText!
+  size: ShirtSize!
+  sku: String!
+  unitPrice: Int!
+  unitCost: Int @staff(roles: [OWNER, MANAGER])
+  quantity: Int!
+  lineTotal: Int!
+}
+
+type DeliveryAddress {
+  area: String!
+  street: String
+  landmark: String
+  notes: String
+}
+
+type OrderDelivery {
+  method: DeliveryMethod!
+  zoneName: LocalizedText
+  fee: Int!
+  standardFee: Int!
+  freeDeliveryApplied: Boolean!
+  estimatedDays: EstimatedDays
+  address: DeliveryAddress
+  "For pickup orders."
+  pickupAddress: LocalizedText
+}
+
+"The buyer's view of their own order. No costs, no internal ids."
+type PublicOrder {
+  "Shown as XXXX-XXXX. With the phone number, it opens order tracking."
+  publicCode: String!
+  status: OrderStatus!
+  paymentStatus: PaymentStatus!
+  paymentMethod: PaymentMethod!
+  "Pay on delivery and still waiting for the SMS code."
+  phoneConfirmationRequired: Boolean!
+  "When the order expires unless confirmed (or paid); null once it is not PENDING."
+  holdExpiresAt: DateTime
+  customerName: String!
+  lines: [PublicOrderLine!]!
+  delivery: OrderDelivery!
+  subtotal: Int!
+  discount: Int!
+  deliveryFee: Int!
+  total: Int!
+  amountPaid: Int!
+  createdAt: DateTime!
+  confirmedAt: DateTime
+}
+
+type PlacedOrder {
+  order: PublicOrder!
+  "False when this repeated a request that had already made the order."
+  created: Boolean!
+  "Pay on delivery: whether the SMS code went out. If not, ask for a new one."
+  codeSent: Boolean!
+  "Pay online: whether the mobile-money prompt went out. If not, retry the payment."
+  paymentStarted: Boolean!
+}
+
+type OrderCustomer {
+  name: String!
+  phone: String!
+  email: String
+}
+
+type OrderStatusChange {
+  from: OrderStatus
+  to: OrderStatus!
+  at: DateTime!
+  "SYSTEM, BUYER or a staff id."
+  by: String!
+}
+
+type Order {
+  id: ID!
+  "W-000001"
+  number: String!
+  publicCode: String!
+  channel: OrderChannel!
+  status: OrderStatus!
+  paymentStatus: PaymentStatus!
+  paymentMethod: PaymentMethod!
+  language: String!
+  customerId: ID!
+  customer: OrderCustomer!
+  lines: [OrderLine!]!
+  delivery: OrderDelivery!
+  subtotal: Int!
+  discount: Int!
+  deliveryFee: Int!
+  total: Int!
+  amountPaid: Int!
+  holdExpiresAt: DateTime
+  confirmedAt: DateTime
+  expiredAt: DateTime
+  statusHistory: [OrderStatusChange!]!
+  createdAt: DateTime!
+}
+
+input OrderCustomerInput {
+  name: String!
+  "A Tanzanian mobile in any form, e.g. 0712 345 678."
+  phone: String!
+  email: String
+}
+
+input DeliveryAddressInput {
+  "e.g. Sinza, Kinondoni"
+  area: String!
+  street: String
+  landmark: String
+  notes: String
+}
+
+input PlaceOrderInput {
+  cartToken: String!
+  "Made once per checkout attempt (e.g. a UUID). Sending it again returns the same order."
+  clientRequestId: String!
+  paymentMethod: PaymentMethod!
+  customer: OrderCustomerInput!
+  "Required for delivery; leave out for pickup."
+  address: DeliveryAddressInput
+  "Pay online: another mobile-money number to pay from. Default: the buyer's phone."
+  paymentPhone: String
+  "The total the buyer saw (quoteCart). A different total is refused with PRICE_CHANGED."
+  expectedTotal: Int!
+  "SMS language. Default SW."
+  language: Language
+}
+
+extend type Customer {
+  "Newest first (at most 50)."
+  orders: [Order!]!
+}
+
+extend type Query {
+  "Public tracking: the public code and the phone number used for the order."
+  trackOrder(publicCode: String!, phone: String!): PublicOrder! @public
+  order(id: ID!): Order! @staff(roles: [MANAGER, ORDER_STAFF])
+  orderByNumber(number: String!): Order! @staff(roles: [MANAGER, ORDER_STAFF])
+}
+
+extend type Mutation {
+  "Checkout. Reserves the stock for the shop's hold time (10 minutes by default)."
+  placeOrder(input: PlaceOrderInput!): PlacedOrder! @public
+  "Pay on delivery: the SMS code confirms the order. It never logs anyone in."
+  confirmOrderPhone(publicCode: String!, code: String!): PublicOrder! @public
+  "Pay on delivery: a new SMS code (60 seconds apart, at most 3)."
+  resendOrderCode(publicCode: String!, phone: String!): PublicOrder! @public
+}
+
+# --- Feature 12: order processing ------------------------------------------------------------------
+
+"The order statuses staff set by hand. CONFIRMED and EXPIRED come from the buyer and the system; cancel with cancelOrder."
+enum StaffOrderStatus {
+  PACKED
+  SHIPPED
+  READY_FOR_PICKUP
+  DELIVERED
+  PICKED_UP
+  DELIVERY_FAILED
+  RETURNED
+}
+
+enum CollectionMethod {
+  CASH
+  MOBILE_MONEY
+}
+
+enum RefundMethod {
+  MOBILE_MONEY
+  CASH
+  BANK_TRANSFER
+}
+
+type OrderNote {
+  id: ID!
+  text: String!
+  by: Staff
+  at: DateTime!
+}
+
+type OrderCourier {
+  name: String!
+  trackingReference: String
+}
+
+"Money staff took at delivery or pickup."
+type OrderCollection {
+  id: ID!
+  amount: Int!
+  method: CollectionMethod!
+  reference: String
+  by: Staff
+  at: DateTime!
+}
+
+"Money given back to the buyer."
+type OrderRefund {
+  id: ID!
+  amount: Int!
+  method: RefundMethod!
+  reference: String!
+  note: String
+  by: Staff
+  at: DateTime!
+}
+
+"Returned shirts put back on the shelf."
+type OrderRestock {
+  variantId: ID!
+  quantity: Int!
+  by: Staff
+  at: DateTime!
+}
+
+extend type Order {
+  shippedAt: DateTime
+  "When it was delivered or picked up."
+  deliveredAt: DateTime
+  cancelledAt: DateTime
+  cancelReason: String
+  returnedAt: DateTime
+  courier: OrderCourier
+  "Internal notes, oldest first. Never shown to the buyer."
+  notes: [OrderNote!]!
+  collections: [OrderCollection!]!
+  refunds: [OrderRefund!]!
+  amountRefunded: Int!
+  "Still to pay: total minus amount paid."
+  amountDue: Int!
+  restocked: [OrderRestock!]!
+}
+
+type OrderEdge {
+  cursor: String!
+  node: Order!
+}
+
+type OrderConnection {
+  edges: [OrderEdge!]!
+  pageInfo: PageInfo!
+}
+
+input OrderFilter {
+  status: [OrderStatus!]
+  paymentStatus: [PaymentStatus!]
+  paymentMethod: PaymentMethod
+  deliveryMethod: DeliveryMethod
+  channel: OrderChannel
+  "Placed at or after (UTC)."
+  from: DateTime
+  "Placed before (UTC)."
+  to: DateTime
+  "An order number (W-000123 or 123), a public code (XXXX-XXXX) or the buyer's phone."
+  search: String
+}
+
+input OrderCourierInput {
+  name: String!
+  trackingReference: String
+}
+
+input UpdateOrderStatusInput {
+  status: StaffOrderStatus!
+  "Only with SHIPPED."
+  courier: OrderCourierInput
+}
+
+input RecordOrderPaymentInput {
+  "Whole TZS, at most what is left to pay."
+  amount: Int!
+  method: CollectionMethod!
+  "Required for mobile money: the transaction id."
+  reference: String
+}
+
+input RecordRefundInput {
+  amount: Int!
+  method: RefundMethod!
+  "The mobile-money transaction id, bank reference or receipt number."
+  reference: String!
+  note: String
+}
+
+input PaymentRefundInput {
+  method: RefundMethod!
+  reference: String!
+  note: String
+}
+
+input RestockLineInput {
+  variantId: ID!
+  quantity: Int!
+}
+
+input RestockReturnedOrderInput {
+  "Leave out to put back every shirt of the order."
+  lines: [RestockLineInput!]
+}
+
+extend type Query {
+  "Staff order list, newest first."
+  orders(first: Int = 20, after: String, filter: OrderFilter): OrderConnection!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+}
+
+extend type Mutation {
+  "Move an order along: packed, shipped, ready for pickup, delivered, picked up, delivery failed, returned."
+  updateOrderStatus(id: ID!, input: UpdateOrderStatusInput!): Order!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+  updateOrderCourier(id: ID!, input: OrderCourierInput!): Order!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+  addOrderNote(id: ID!, text: String!): Order! @staff(roles: [MANAGER, ORDER_STAFF])
+  "Cash or mobile money taken at delivery or pickup."
+  recordOrderPayment(id: ID!, input: RecordOrderPaymentInput!): Order!
+    @staff(roles: [MANAGER, ORDER_STAFF])
+  "Releases the stock; money already paid becomes REFUND_DUE."
+  cancelOrder(id: ID!, reason: String!): Order! @staff(roles: [MANAGER])
+  "Returned shirts checked and sellable: back on the shelf."
+  restockReturnedOrder(id: ID!, input: RestockReturnedOrderInput): Order! @staff(roles: [MANAGER])
+  "Manual refund of a REFUND_DUE order, with its reference."
+  recordOrderRefund(id: ID!, input: RecordRefundInput!): Order! @staff(roles: [OWNER])
+  "Manual refund of a payment that never counted for the order (paid twice, wrong amount)."
+  recordPaymentRefund(paymentId: ID!, input: PaymentRefundInput!): Payment! @staff(roles: [OWNER])
+}

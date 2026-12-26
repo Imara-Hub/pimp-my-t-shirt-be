@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { Types, type Model } from 'mongoose';
 import { AppError } from '../graphql/errors.js';
 import { ErrorCode } from '../shared/error-codes.js';
 import { isObjectIdHex } from '../shared/schemas.js';
@@ -42,6 +42,23 @@ export function toConnection<T extends { _id: Types.ObjectId }>(
       endCursor: page.length ? encodeCursor(page[page.length - 1]!._id) : null,
     },
   };
+}
+
+/**
+ * One page of a newest-first list (`_id` descending): the documents matching `filter`, after the
+ * cursor. `filter` must not set `_id` (the cursor does).
+ */
+export async function newestFirst<T extends { _id: Types.ObjectId }>(
+  model: Model<T>,
+  filter: Record<string, unknown>,
+  args: { first: number; after?: string | null },
+): Promise<Connection<T>> {
+  const rows = await model
+    .find({ ...filter, ...afterCursorFilter(args.after) } as Parameters<Model<T>['find']>[0])
+    .sort({ _id: -1 })
+    .limit(args.first + 1)
+    .lean<T[]>();
+  return toConnection(rows, args.first);
 }
 
 /** A value a list can be sorted by, besides _id. */

@@ -4,7 +4,13 @@ import { StaffRole } from '../../shared/roles.js';
 export const UploadPurpose = {
   PRODUCT_PHOTO: 'PRODUCT_PHOTO',
   SHOP_LOGO: 'SHOP_LOGO',
+  /** Shop content for the storefront: category tiles, home banners, info pages. */
+  CATEGORY_IMAGE: 'CATEGORY_IMAGE',
+  BANNER_IMAGE: 'BANNER_IMAGE',
+  PAGE_IMAGE: 'PAGE_IMAGE',
   CUSTOMER_DESIGN: 'CUSTOMER_DESIGN',
+  /** Staff's preview of a custom order (Feature 15): private, kept unchanged, read via signed links. */
+  CUSTOM_PREVIEW: 'CUSTOM_PREVIEW',
 } as const;
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
 
@@ -54,8 +60,43 @@ export const UPLOAD_RULES: Record<UploadPurpose, ImageRule | DesignRule> = {
     ],
     roles: [StaffRole.OWNER],
   },
+  CATEGORY_IMAGE: {
+    kind: 'image',
+    maxBytes: 10 * MB,
+    types: IMAGE_TYPES,
+    folder: 'categories',
+    variants: [
+      { name: 'large', maxSize: 1200, quality: 82 },
+      { name: 'thumb', maxSize: 400, quality: 78 },
+    ],
+    roles: [StaffRole.OWNER, StaffRole.MANAGER],
+  },
+  // Wide home page slides: a larger version for big screens.
+  BANNER_IMAGE: {
+    kind: 'image',
+    maxBytes: 10 * MB,
+    types: IMAGE_TYPES,
+    folder: 'banners',
+    variants: [
+      { name: 'large', maxSize: 2400, quality: 80 },
+      { name: 'thumb', maxSize: 640, quality: 78 },
+    ],
+    roles: [StaffRole.OWNER, StaffRole.MANAGER],
+  },
+  PAGE_IMAGE: {
+    kind: 'image',
+    maxBytes: 10 * MB,
+    types: IMAGE_TYPES,
+    folder: 'pages',
+    variants: [
+      { name: 'large', maxSize: 1600, quality: 82 },
+      { name: 'thumb', maxSize: 400, quality: 78 },
+    ],
+    roles: [StaffRole.OWNER, StaffRole.MANAGER],
+  },
   // Customer designs are printed as uploaded: the original is kept unchanged.
   CUSTOMER_DESIGN: { kind: 'design', maxBytes: 50 * MB, types: DESIGN_TYPES },
+  CUSTOM_PREVIEW: { kind: 'design', maxBytes: 20 * MB, types: DESIGN_TYPES },
 };
 
 /** Minutes the presigned upload link stays valid. */

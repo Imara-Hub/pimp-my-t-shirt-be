@@ -4,6 +4,7 @@ import type { Resolvers } from '../../graphql/generated/resolvers-types.js';
 import { actorFrom, requireStaff } from '../../graphql/require-staff.js';
 import { ErrorCode } from '../../shared/error-codes.js';
 import { StaffModel, type StaffRecord } from '../staff/model.js';
+import { ownerSignUpOpen } from '../staff/seed.js';
 import * as authService from './service.js';
 
 const meta = (ctx: GraphQLContext): authService.ClientMeta => ({
@@ -23,6 +24,7 @@ function respond(ctx: GraphQLContext, issued: authService.IssuedSession) {
 
 export const authResolvers: Resolvers = {
   Query: {
+    ownerSignUpOpen: () => ownerSignUpOpen(),
     me: async (_parent, _args, ctx) => {
       const staff = await StaffModel.findById(requireStaff(ctx).id).lean<StaffRecord>();
       if (!staff) throw new AppError(ErrorCode.UNAUTHENTICATED, 'Login required');
@@ -30,6 +32,8 @@ export const authResolvers: Resolvers = {
     },
   },
   Mutation: {
+    signUpOwner: async (_parent, { input }, ctx) =>
+      respond(ctx, await authService.signUpOwner(input, meta(ctx))),
     login: async (_parent, { input }, ctx) =>
       respond(ctx, await authService.login(input, meta(ctx))),
     refreshSession: async (_parent, _args, ctx) => {

@@ -531,6 +531,23 @@ describe('low stock and movement history', () => {
     });
   });
 
+  it('the low-stock list over GraphQL names each variant’s product', async () => {
+    const [zero] = await stocked(0);
+    const token = (await loginAs(app, manager.email)).accessToken;
+    const res = await gql<{
+      lowStock: {
+        edges: { node: { sku: string; product: { id: string; name: { en: string } } } }[];
+      };
+    }>(app, `{ lowStock { edges { node { sku product { id name { en } } } } } }`, {}, { token });
+    expect(res.body.errors).toBeUndefined();
+    const [row] = res.body.data!.lowStock.edges.map((e) => e.node);
+    const product = await ProductModel.findById(zero!.productId).lean();
+    expect(row).toEqual({
+      sku: zero!.sku,
+      product: { id: zero!.productId.toHexString(), name: { en: product!.name.en } },
+    });
+  });
+
   it('staff read the history over GraphQL, newest first, with who made each change', async () => {
     const [m] = await stocked(3);
     await stock.writeOffStock(actor, { variantId: id(m!), quantity: 1, reason: 'DAMAGED' });

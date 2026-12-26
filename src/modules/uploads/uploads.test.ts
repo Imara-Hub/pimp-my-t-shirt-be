@@ -442,6 +442,39 @@ describe('customer designs', () => {
     await expect(uploads.requestDesignUpload(input, { ip: '10.9.9.10' })).resolves.toBeDefined();
   });
 
+  it('a browser on an allowed site may PUT uploads (CORS preflight, like a real bucket); others may not', async () => {
+    const ok = await request(app)
+      .options('/dev-storage/public/products/x')
+      .set('Origin', 'http://localhost:3000')
+      .set('Access-Control-Request-Method', 'PUT')
+      .set('Access-Control-Request-Headers', 'content-type');
+    expect(ok.status).toBe(204);
+    expect(ok.headers['access-control-allow-origin']).toBe('http://localhost:3000');
+    expect(ok.headers['access-control-allow-methods']).toContain('PUT');
+    const other = await request(app)
+      .options('/dev-storage/public/products/x')
+      .set('Origin', 'https://evil.example')
+      .set('Access-Control-Request-Method', 'PUT');
+    expect(other.status).toBe(403);
+    expect(other.headers['access-control-allow-origin']).toBeUndefined();
+
+    const owner = await insertStaff('OWNER');
+    const body = await png(40, 40);
+    const target = await uploads.requestImageUpload(actorOf(owner), {
+      purpose: UploadPurpose.PRODUCT_PHOTO,
+      contentType: 'image/png',
+      size: body.length,
+      fileName: 'a.png',
+    });
+    const put = await request(app)
+      .put(pathOf(target.url))
+      .set('Origin', 'http://localhost:3000')
+      .set('Content-Type', 'image/png')
+      .send(body);
+    expect(put.status).toBe(200);
+    expect(put.headers['access-control-allow-origin']).toBe('http://localhost:3000');
+  });
+
   it('done when: a design cannot be opened without a valid signed link', async () => {
     const target = await uploadDesign(PDF, 'application/pdf', 'logo design.pdf');
     await uploads.completeDesignUpload(

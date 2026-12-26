@@ -10,7 +10,7 @@
   },
   "scripts": {
     "codegen": "graphql-codegen --config codegen.ts",
-    "postinstall": "graphql-codegen --config codegen.ts",
+    "postinstall": "node -e \"process.env.SKIP_CODEGEN || require('node:child_process').execSync('graphql-codegen --config codegen.ts', { stdio: 'inherit' })\"",
     "dev": "tsx watch --env-file=.env src/server.ts",
     "build": "yarn codegen && tsc -p tsconfig.build.json && yarn build:copy-graphql",
     "build:copy-graphql": "node -e \"const fs=require('fs');fs.cpSync('src','dist',{recursive:true,filter:(f)=>fs.statSync(f).isDirectory()||f.endsWith('.graphql')})\"",
@@ -22,10 +22,13 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:s3": "vitest run --mode s3 src/providers/storage/s3.test.ts",
+    "test:load": "vitest run --mode load",
     "test:watch": "vitest",
     "test:api": "tsx src/scripts/test-api.ts",
+    "e2e:server": "tsx src/scripts/e2e-server.ts",
     "storage:init": "tsx --env-file=.env src/scripts/init-storage.ts",
     "seed:owner": "tsx --env-file=.env src/scripts/seed-owner.ts",
+    "seed:demo": "tsx --env-file=.env src/scripts/seed-demo.ts",
     "db:up": "docker compose up -d mongo storage",
     "db:down": "docker compose down"
   },

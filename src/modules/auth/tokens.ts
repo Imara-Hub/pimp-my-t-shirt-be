@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { newSecretToken, sha256Hex } from '../../lib/secret-token.js';
 import { errors, jwtVerify, SignJWT } from 'jose';
 import { getEnv } from '../../config/env.js';
 
@@ -53,9 +53,9 @@ export async function verifyAccessToken(token: string): Promise<VerifiedAccessTo
 
 /** 256-bit random refresh token, sent only in the httpOnly cookie. */
 export function newRefreshToken(): string {
-  return randomBytes(32).toString('base64url');
+  return newSecretToken();
 }
 
 export function hashRefreshToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
+  return sha256Hex(token);
 }

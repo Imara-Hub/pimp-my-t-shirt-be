@@ -39,6 +39,33 @@ const EnvSchema = z
     COOKIE_SECURE: z.stringbool().default(true),
     COOKIE_DOMAIN: optionalString,
 
+    // Security and deployment (Feature 18)
+    /**
+     * Browser origins allowed to call /graphql (the storefront and the dashboard), comma-separated,
+     * e.g. https://pimpmytshirt.co.tz,https://admin.pimpmytshirt.co.tz. HTTPS only in production.
+     */
+    CORS_ORIGINS: z
+      .string()
+      .default('http://localhost:3000')
+      .transform((v) =>
+        v
+          .split(',')
+          .map((o) => o.trim())
+          .filter(Boolean),
+      )
+      .pipe(
+        z.array(
+          z.url().refine((o) => URL.parse(o)?.origin === o, {
+            message: 'each origin is scheme://host[:port] with nothing after it',
+          }),
+        ),
+      ),
+    /**
+     * How many proxies sit in front of the server (load balancer, CDN), so req.ip is the buyer's
+     * address for the rate limits. 0 = none (the default; never trust a header you did not set).
+     */
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+
     // File storage (Feature 4)
     STORAGE_DRIVER: z.enum(['s3', 'local']).default('s3'),
     S3_ENDPOINT: optionalString.pipe(z.url().optional()),
@@ -58,6 +85,31 @@ const EnvSchema = z
     OTP_SECRET: z.string().min(32, { message: 'must be at least 32 characters' }),
     /** console: prints SMS in the server console (development and tests only). */
     SMS_DRIVER: z.enum(['console']).default('console'),
+
+    // Online payments (Feature 11). Only the mock gateway exists until the real one is added.
+    PAYMENT_DRIVER: z.enum(['mock']).default('mock'),
+
+    // One-time owner sign-up: when set, signUpOwner needs it. In production the sign-up is closed
+    // without it (yarn seed:owner still works).
+    SETUP_TOKEN: optionalString.pipe(
+      z.string().min(32, { message: 'must be at least 32 characters' }).optional(),
+    ),
+
+    // Email (Feature 13). Only the console driver exists until the Resend adapter is added.
+    EMAIL_DRIVER: z.enum(['console']).default('console'),
+    // The shop's POS (pimp-be): products, prices and stock come from it. POS_API_URL is its address
+    // (e.g. https://pos-api.example.com, no /graphql); POS_API_KEY is its ONLINE_SHOP_API_KEY.
+    // Without POS_API_URL the catalogue is managed here by hand (development and tests only).
+    POS_API_URL: optionalString.pipe(z.url().optional()),
+    POS_API_KEY: optionalString.pipe(
+      z.string().min(32, { message: 'must be at least 32 characters' }).optional(),
+    ),
+
+    /** Signs mock gateway webhooks. Development and tests only. */
+    MOCK_PAYMENT_WEBHOOK_SECRET: z
+      .string()
+      .min(32, { message: 'must be at least 32 characters' })
+      .optional(),
   })
   .refine((env) => env.COOKIE_SAMESITE !== 'none' || env.COOKIE_SECURE, {
     message: 'must be true when COOKIE_SAMESITE=none (browsers reject the cookie otherwise)',
@@ -75,6 +127,39 @@ const EnvSchema = z
     message: 'console SMS is for development only; set a real SMS gateway in production',
     path: ['SMS_DRIVER'],
   })
+  .refine((env) => env.NODE_ENV !== 'production' || env.EMAIL_DRIVER !== 'console', {
+    message: 'console email is for development only; set a real email provider in production',
+    path: ['EMAIL_DRIVER'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || env.PAYMENT_DRIVER !== 'mock', {
+    message: 'the mock payment gateway is for development only; set the real gateway in production',
+    path: ['PAYMENT_DRIVER'],
+  })
+  .refine((env) => env.PAYMENT_DRIVER !== 'mock' || env.MOCK_PAYMENT_WEBHOOK_SECRET !== undefined, {
+    message: 'is required when PAYMENT_DRIVER=mock',
+    path: ['MOCK_PAYMENT_WEBHOOK_SECRET'],
+  })
+  .refine(
+    (env) =>
+      env.NODE_ENV !== 'production' ||
+      (env.CORS_ORIGINS.length > 0 && env.CORS_ORIGINS.every((o) => o.startsWith('https://'))),
+    {
+      message: 'must list the https origins of the storefront and dashboard in production',
+      path: ['CORS_ORIGINS'],
+    },
+  )
+  .refine((env) => !env.POS_API_URL || env.POS_API_KEY !== undefined, {
+    message: 'is required when POS_API_URL is set',
+    path: ['POS_API_KEY'],
+  })
+  .refine(
+    (env) => env.NODE_ENV !== 'production' || env.POS_API_URL?.startsWith('https://') === true,
+    {
+      message:
+        'must be the https address of the POS in production (products and stock come from it)',
+      path: ['POS_API_URL'],
+    },
+  )
   .refine((env) => env.NODE_ENV !== 'production' || env.STORAGE_DRIVER === 's3', {
     message: 'must be s3 in production (local storage is for tests only)',
     path: ['STORAGE_DRIVER'],
@@ -119,4 +204,9 @@ let cached: Env | undefined;
 export function getEnv(): Env {
   cached ??= parseEnv(process.env);
   return cached;
+}
+
+/** Tests only: read process.env again on the next getEnv(). */
+export function resetEnvCache(): void {
+  cached = undefined;
 }

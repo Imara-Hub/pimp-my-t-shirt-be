@@ -3,14 +3,13 @@ import { z } from 'zod';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { duplicateKeyOn } from '../../lib/mongo-errors.js';
 import {
-  afterCursorFilter,
   keysetAfterFilter,
   keysetSortSpec,
-  toConnection,
   toKeysetConnection,
   type Connection,
   type KeysetSort,
   type SortValue,
+  newestFirst,
 } from '../../lib/pagination.js';
 import {
   firstFreeSlug,
@@ -19,7 +18,9 @@ import {
   slugFamilyRegex,
   slugify,
 } from '../../lib/slug.js';
+import { assertTransition } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
+import { posConnected } from '../../lib/pos-link.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import {
   COLOUR_FAMILIES,
@@ -33,12 +34,19 @@ import {
   type Size,
 } from '../../shared/catalogue.js';
 import { ErrorCode } from '../../shared/error-codes.js';
-import type { LocalizedText } from '../../shared/localized.js';
+import { languageOf, type LocalizedText } from '../../shared/localized.js';
 import { zLocalizedText, zMoneyTzs, zObjectId, zPageArgs } from '../../shared/schemas.js';
 import { auditSnapshot, recordAudit, recordChange, type Actor } from '../audit/service.js';
 import { inStockProductIds } from '../stock/service.js';
+import { categoryFromPos } from './pos-category.js';
 import { UploadPurpose } from '../uploads/rules.js';
-import { attachUpload, detachUpload, variantKey } from '../uploads/service.js';
+import {
+  attachUpload,
+  detachUpload,
+  imageColumns,
+  replaceImage,
+  variantKey,
+} from '../uploads/service.js';
 import {
   CATEGORY_ENTITY,
   CategoryModel,
@@ -89,6 +97,9 @@ const CreateCategoryInput = z
     name: zLocalizedText(60),
     slug: zSlug.optional(),
     sortOrder: z.number().int().min(0).max(10_000).optional(),
+    description: zLocalizedText(300).nullable().optional(),
+    /** A READY CATEGORY_IMAGE upload; null removes the image. */
+    imageUploadId: zObjectId.nullable().optional(),
   })
   .strict();
 const UpdateCategoryInput = CreateCategoryInput.partial()
@@ -106,7 +117,9 @@ const CreateProductInput = z
     cost: zMoneyTzs.nullable().optional(),
   })
   .strict();
-const UpdateProductInput = CreateProductInput.partial().strict();
+const UpdateProductInput = CreateProductInput.partial()
+  .extend({ printFee: zMoneyTzs.optional() })
+  .strict();
 
 const ColourInput = z.object({ name: zLocalizedText(40), family: zFamily, hex: zHex }).strict();
 const UpdateColourInput = ColourInput.partial().strict();
@@ -135,6 +148,30 @@ const UpdateVariantInput = NewVariantInput.pick({
 
 function badField(field: string, message: string): AppError {
   return new AppError(ErrorCode.BAD_USER_INPUT, 'Invalid input', { fields: { [field]: message } });
+}
+
+/** Refuses a change to something that comes from the POS. */
+function posManaged(what: string): AppError {
+  return new AppError(ErrorCode.POS_MANAGED, `${what} comes from the POS: change it there`);
+}
+
+/** Products from the POS or printed on a POS shirt: their sizes and colours come from the POS. */
+export const fromPos = (p: Pick<ProductRecord, 'pos' | 'printBaseProductId'>): boolean =>
+  Boolean(p.pos || p.printBaseProductId);
+
+/**
+ * Whether the POS has the product on sale: switched on there and priced. A printed design follows the
+ * plain shirt it is printed on. Products not linked to the POS are always on sale as far as the POS goes.
+ */
+export async function posOnSale(product: ProductRecord, session?: ClientSession): Promise<boolean> {
+  if (product.pos) return product.pos.active && product.pos.price >= 1;
+  if (!product.printBaseProductId) return true;
+  const base = await ProductModel.findById(
+    product.printBaseProductId,
+    { pos: 1 },
+    session ? { session } : {},
+  ).lean<Pick<ProductRecord, 'pos'>>();
+  return Boolean(base?.pos?.active && base.pos.price >= 1);
 }
 
 /** A "was" price must be higher than the price it is shown next to. */
@@ -175,7 +212,7 @@ function mapDuplicate(err: unknown): unknown {
   return err;
 }
 
-const lowerNames = (name: LocalizedText): LocalizedText => ({
+export const lowerNames = (name: LocalizedText): LocalizedText => ({
   sw: name.sw.toLowerCase(),
   en: name.en.toLowerCase(),
 });
@@ -221,6 +258,9 @@ async function assertCategorySlugFree(
 
 export async function createCategory(actor: Actor, rawInput: unknown): Promise<CategoryRecord> {
   const input = parseInput(CreateCategoryInput, rawInput);
+  if (posConnected()) {
+    throw new AppError(ErrorCode.POS_MANAGED, 'Categories come from the POS: add them there');
+  }
   return retryOnRace(() =>
     withTransaction(async (session) => {
       let slug: string;
@@ -230,8 +270,20 @@ export async function createCategory(actor: Actor, rawInput: unknown): Promise<C
       } else {
         slug = await freeCategorySlug(slugify(input.name.en, 'category'), session);
       }
+      const _id = new Types.ObjectId();
+      const image = await categoryImage(_id, input.imageUploadId ?? null, null, session);
       const [doc] = await CategoryModel.create(
-        [{ name: input.name, slug, sortOrder: input.sortOrder ?? 0, active: true }],
+        [
+          {
+            _id,
+            name: input.name,
+            slug,
+            sortOrder: input.sortOrder ?? 0,
+            active: true,
+            description: input.description ?? null,
+            ...image,
+          },
+        ],
         { session },
       );
       const category = doc!.toObject<CategoryRecord>();
@@ -250,6 +302,25 @@ export async function createCategory(actor: Actor, rawInput: unknown): Promise<C
   );
 }
 
+/** The image fields of a category after setting its image (null removes it). */
+async function categoryImage(
+  categoryId: Types.ObjectId,
+  uploadId: string | null,
+  previous: Types.ObjectId | null,
+  session: ClientSession,
+): Promise<Pick<CategoryRecord, 'imageUploadId' | 'imageKey' | 'imageThumbnailKey'>> {
+  const image = await replaceImage(
+    {
+      uploadId,
+      purpose: UploadPurpose.CATEGORY_IMAGE,
+      owner: { type: CATEGORY_ENTITY, id: categoryId.toHexString() },
+      previous,
+    },
+    session,
+  );
+  return imageColumns('image', image);
+}
+
 /** Renaming keeps the slug unless a new one is given, so links keep working. */
 export async function updateCategory(
   actor: Actor,
@@ -263,12 +334,32 @@ export async function updateCategory(
       const before = await CategoryModel.findById(id, null, { session }).lean<CategoryRecord>();
       if (!before) throw notFound('Category');
       if (Object.keys(input).length === 0) return before;
+      // A POS category's name and on/off are the POS's: sending them unchanged is fine (the form sends all).
+      if (before.posCategoryId) {
+        const renamed =
+          input.name !== undefined &&
+          (input.name.sw !== before.name.sw || input.name.en !== before.name.en);
+        if (renamed) throw posManaged('The name');
+        if (input.active !== undefined && input.active !== before.active) {
+          throw posManaged('Its on/off switch');
+        }
+        delete input.name;
+        delete input.active;
+      }
       if (input.slug && input.slug !== before.slug) {
         await assertCategorySlugFree(input.slug, session, id);
       }
+      const { imageUploadId, ...fields } = input;
+      const set: Record<string, unknown> = { ...fields };
+      if (imageUploadId !== undefined) {
+        Object.assign(
+          set,
+          await categoryImage(id, imageUploadId, before.imageUploadId ?? null, session),
+        );
+      }
       const after = (await CategoryModel.findOneAndUpdate(
         { _id: id },
-        { $set: input },
+        { $set: set },
         { returnDocument: 'after', session },
       ).lean<CategoryRecord>())!;
       await recordChange(
@@ -301,7 +392,7 @@ async function requireCategory(id: string, session: ClientSession): Promise<Type
  * Gives `productId` the slug `wanted` (refused if another product has or had it), or the first free
  * one made from `base`. Old slugs stay in product_slugs, so they keep pointing at their product.
  */
-async function takeProductSlug(
+export async function takeProductSlug(
   productId: Types.ObjectId,
   wanted: string | null,
   base: string,
@@ -360,7 +451,7 @@ async function loadProduct(id: Types.ObjectId, session: ClientSession): Promise<
 }
 
 /** Recomputes the summary of active variants (prices, sizes, colours) the storefront filters on. */
-async function refreshSummary(
+export async function refreshSummary(
   productId: Types.ObjectId,
   session: ClientSession,
 ): Promise<ProductRecord> {
@@ -386,34 +477,46 @@ async function refreshSummary(
   ).lean<ProductRecord>())!;
 }
 
+/** What `product` lacks to be published (empty: nothing). See assertPublishable. */
+export async function publishMissing(
+  product: ProductRecord,
+  session: ClientSession,
+  options: { checkCategory: boolean },
+): Promise<string[]> {
+  const missing: string[] = [];
+  if (options.checkCategory) {
+    const category = product.categoryId
+      ? await CategoryModel.findById(product.categoryId, { active: 1 }, { session }).lean<{
+          active: boolean;
+        }>()
+      : null;
+    if (!category?.active) missing.push('activeCategory');
+  }
+  if (options.checkCategory && !(await posOnSale(product, session))) missing.push('posOnSale');
+  if (product.minPrice === null) missing.push('activeVariant');
+  const onSale = new Set(product.colourIds.map((id) => id.toHexString()));
+  if (!product.colours.some((c) => onSale.has(c._id.toHexString()) && c.photos.length > 0)) {
+    missing.push('photo');
+  }
+  return missing;
+}
+
 /**
  * A product can be published only with an active variant and a photo of a colour that is on sale;
- * when publishing, its category must also be active. A published product must keep the first two,
- * so a change that removes them is refused (the transaction rolls back).
+ * when publishing, its category must also be active and the POS must have it on sale. A published
+ * product must keep the first two, so a change that removes them is refused (the transaction rolls
+ * back).
  */
 async function assertPublishable(
   product: ProductRecord,
   session: ClientSession,
   options: { checkCategory: boolean },
 ): Promise<void> {
-  const missing: string[] = [];
-  if (options.checkCategory) {
-    const category = await CategoryModel.findById(
-      product.categoryId,
-      { active: 1 },
-      { session },
-    ).lean<{ active: boolean }>();
-    if (!category?.active) missing.push('activeCategory');
-  }
-  if (product.minPrice === null) missing.push('activeVariant');
-  const onSale = new Set(product.colourIds.map((id) => id.toHexString()));
-  if (!product.colours.some((c) => onSale.has(c._id.toHexString()) && c.photos.length > 0)) {
-    missing.push('photo');
-  }
+  const missing = await publishMissing(product, session, options);
   if (missing.length) {
     throw new AppError(
       ErrorCode.PRODUCT_INCOMPLETE,
-      'A published product needs an active variant and a photo',
+      'A published product needs an active variant and a photo (and the POS to have it on sale)',
       { missing },
     );
   }
@@ -441,6 +544,12 @@ async function auditProductChange(
 
 /** New products start as DRAFT, invisible to the storefront. */
 export async function createProduct(actor: Actor, rawInput: unknown): Promise<ProductRecord> {
+  if (posConnected()) {
+    throw new AppError(
+      ErrorCode.POS_MANAGED,
+      'Products come from the POS: add them there (printed designs: createPrintedProduct)',
+    );
+  }
   const input = parseInput(CreateProductInput, rawInput);
   checkCompareAt(input.compareAtPrice, input.price, 'compareAtPrice');
   return retryOnRace(() =>
@@ -500,8 +609,21 @@ export async function updateProduct(
   return retryOnRace(() =>
     withTransaction(async (session) => {
       const before = await loadProduct(id, session);
+      if (before.pos && input.name) throw posManaged('The name');
+      if (fromPos(before) && input.price !== undefined) throw posManaged('The price');
+      if (fromPos(before) && input.cost !== undefined) throw posManaged('The cost');
+      if (input.categoryId && categoryFromPos(before)) {
+        throw posManaged('The category');
+      }
+      if (input.printFee !== undefined && !before.printBaseProductId) {
+        throw badField('printFee', 'only printed designs have a print fee');
+      }
       const set: Record<string, unknown> = {};
       if (input.name) Object.assign(set, { name: input.name, sortName: lowerNames(input.name) });
+      if (input.printFee !== undefined && input.printFee !== before.printFee) {
+        const base = await loadProduct(before.printBaseProductId!, session);
+        Object.assign(set, { printFee: input.printFee, price: base.price + input.printFee });
+      }
       if (input.description !== undefined) set.description = input.description;
       if (input.categoryId) set.categoryId = await requireCategory(input.categoryId, session);
       if (input.price !== undefined) set.price = input.price;
@@ -513,6 +635,9 @@ export async function updateProduct(
           input.price ?? before.price,
           'compareAtPrice',
         );
+      }
+      if (set.price !== undefined && input.compareAtPrice === undefined) {
+        checkCompareAt(before.compareAtPrice, set.price as number, 'printFee');
       }
       if (input.slug && input.slug !== before.slug) {
         set.slug = await takeProductSlug(id, input.slug, input.slug, session);
@@ -540,12 +665,7 @@ export async function setProductStatus(
   return withTransaction(async (session) => {
     const before = await loadProduct(id, session);
     if (before.status === status) return before;
-    if (!PRODUCT_TRANSITIONS[before.status].includes(status)) {
-      throw new AppError(
-        ErrorCode.INVALID_STATUS_TRANSITION,
-        `A ${before.status} product cannot become ${status}`,
-      );
-    }
+    assertTransition(PRODUCT_TRANSITIONS, 'product', before.status, status);
     if (status === ProductStatus.PUBLISHED) {
       await assertPublishable(before, session, { checkCategory: true });
     }
@@ -565,6 +685,46 @@ export async function setProductStatus(
     await auditProductChange(actor, 'product.status_change', before, after, session);
     return after;
   });
+}
+
+/** What publishReadyProducts did: how many it published, and each draft it left, with what it lacks. */
+export interface PublishReadyResult {
+  published: number;
+  skipped: { product: ProductRecord; missing: string[] }[];
+}
+
+/** Most drafts one publishReadyProducts call looks at. */
+const PUBLISH_READY_MAX = 500;
+
+/**
+ * Publishes every draft that can be: an active category, an active size, a photo of a colour on sale and
+ * (for POS products) on sale in the POS. One transaction per product, each audited as a status change;
+ * drafts that cannot be published are listed with what they lack.
+ */
+export async function publishReadyProducts(actor: Actor): Promise<PublishReadyResult> {
+  const drafts = await ProductModel.find({ status: ProductStatus.DRAFT }, { _id: 1 })
+    .sort({ _id: 1 })
+    .limit(PUBLISH_READY_MAX)
+    .lean<{ _id: Types.ObjectId }[]>();
+  const result: PublishReadyResult = { published: 0, skipped: [] };
+  for (const { _id } of drafts) {
+    const outcome = await withTransaction(async (session) => {
+      const before = await loadProduct(_id, session);
+      if (before.status !== ProductStatus.DRAFT) return null;
+      const missing = await publishMissing(before, session, { checkCategory: true });
+      if (missing.length) return { product: before, missing };
+      const after = (await ProductModel.findOneAndUpdate(
+        { _id, status: ProductStatus.DRAFT },
+        { $set: { status: ProductStatus.PUBLISHED, publishedAt: new Date() } },
+        { returnDocument: 'after', session },
+      ).lean<ProductRecord>())!;
+      await auditProductChange(actor, 'product.status_change', before, after, session);
+      return 'published' as const;
+    });
+    if (outcome === 'published') result.published += 1;
+    else if (outcome) result.skipped.push(outcome);
+  }
+  return result;
 }
 
 // --- colours and photos -----------------------------------------------------------------------
@@ -598,6 +758,7 @@ export async function addProductColour(
   const input = parseInput(ColourInput, rawInput);
   return withTransaction(async (session) => {
     const before = await loadProduct(id, session);
+    if (fromPos(before)) throw posManaged('The colours');
     if (before.colours.length >= MAX_COLOURS_PER_PRODUCT) {
       throw badField('productId', `a product can have at most ${MAX_COLOURS_PER_PRODUCT} colours`);
     }
@@ -624,6 +785,7 @@ export async function updateProductColour(
   return withTransaction(async (session) => {
     const before = await loadProduct(id, session);
     findColour(before, colourId);
+    if (fromPos(before)) throw posManaged('The colour');
     if (input.name) assertColourNameFree(before, input.name, colourId);
     const set = Object.fromEntries(
       Object.entries(input)
@@ -755,6 +917,7 @@ export async function addVariants(
   return retryOnRace(() =>
     withTransaction(async (session) => {
       const product = await loadProduct(id, session);
+      if (fromPos(product)) throw posManaged('The sizes and colours');
       const existing = await VariantModel.find(
         { productId: id },
         { colourId: 1, size: 1 },
@@ -878,6 +1041,11 @@ export async function updateVariant(
     withTransaction(async (session) => {
       const before = await loadVariant(id, session);
       const product = await loadProduct(before.productId, session);
+      if (before.posVariantId) {
+        if (input.sku !== undefined) throw posManaged('The SKU');
+        if (input.price !== undefined) throw posManaged('The price');
+        if (input.cost !== undefined) throw posManaged('The cost');
+      }
       const set: Record<string, unknown> = {};
       if (input.sku && input.sku !== before.sku) {
         if ((await existingSkus([input.sku], session)).size > 0) {
@@ -925,15 +1093,11 @@ const CatalogueListArgs = zPageArgs.extend({
 /** Staff: every product, newest first, with optional filters. */
 export async function listCatalogueProducts(rawArgs: unknown): Promise<Connection<ProductRecord>> {
   const args = parseInput(CatalogueListArgs, rawArgs);
-  const filter: Record<string, unknown> = afterCursorFilter(args.after);
+  const filter: Record<string, unknown> = {};
   if (args.status) filter.status = args.status;
   if (args.categoryId) filter.categoryId = new Types.ObjectId(args.categoryId);
   if (args.search) filter.$text = { $search: args.search };
-  const rows = await ProductModel.find(filter)
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<ProductRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(ProductModel, filter, args);
 }
 
 export async function getCatalogueProduct(rawId: unknown): Promise<ProductRecord> {
@@ -973,7 +1137,7 @@ function publicSort(
     case ProductSort.PRICE_HIGH_LOW:
       return { spec: { field: 'minPrice', direction: -1 }, key: sort, valueOf: (p) => p.minPrice! };
     case ProductSort.NAME: {
-      const lang = language === 'EN' ? 'en' : 'sw';
+      const lang = languageOf(language);
       return {
         spec: { field: `sortName.${lang}`, direction: 1 },
         key: `${sort}:${lang}`,
@@ -1050,8 +1214,42 @@ export async function getPublicProduct(rawSlug: unknown): Promise<ProductRecord 
     status: ProductStatus.PUBLISHED,
   }).lean<ProductRecord>();
   if (!product) return null;
+  if (!product.categoryId) return null;
   const visible = await CategoryModel.exists({ _id: product.categoryId, active: true });
   return visible ? product : null;
+}
+
+/**
+ * The products among `ids` that buyers can see (published, in an active category), by id (hex). The
+ * same rule as getPublicProduct. Pass `session` inside a transaction.
+ */
+export async function publicProductsByIds(
+  ids: readonly Types.ObjectId[],
+  session?: ClientSession,
+): Promise<Map<string, ProductRecord>> {
+  const options = session ? { session } : {};
+  const products = await ProductModel.find(
+    { _id: { $in: ids }, status: ProductStatus.PUBLISHED },
+    null,
+    options,
+  ).lean<ProductRecord[]>();
+  const active = new Set(
+    (
+      await CategoryModel.find(
+        {
+          _id: { $in: products.flatMap((p) => (p.categoryId ? [p.categoryId] : [])) },
+          active: true,
+        },
+        { _id: 1 },
+        options,
+      ).lean()
+    ).map((c) => c._id.toHexString()),
+  );
+  return new Map(
+    products
+      .filter((p) => p.categoryId !== null && active.has(p.categoryId.toHexString()))
+      .map((p) => [p._id.toHexString(), p]),
+  );
 }
 
 /** All variants of a product, ordered by colour (as on the product) then size. */
@@ -1063,4 +1261,61 @@ export function orderVariants(product: ProductRecord, variants: VariantRecord[])
         (colourIndex.get(b.colourId.toHexString()) ?? 99) ||
       SIZES.indexOf(a.size) - SIZES.indexOf(b.size),
   );
+}
+
+// --- for sale (cart and checkout) -------------------------------------------------------------
+
+export interface SaleView extends VariantView {
+  /** Can be bought now: active variant of a published product in an active category. */
+  sellable: boolean;
+}
+
+/**
+ * The variants with their products and whether each can be bought now, by variant id (hex). The
+ * same visibility rule as the public product pages. Unknown ids are left out. Pass `session` inside
+ * a transaction.
+ */
+export async function loadSaleViews(
+  variantIds: readonly Types.ObjectId[],
+  session?: ClientSession,
+): Promise<Map<string, SaleView>> {
+  const options = session ? { session } : {};
+  const variants = await VariantModel.find({ _id: { $in: variantIds } }, null, options).lean<
+    VariantRecord[]
+  >();
+  const productIds = [...new Set(variants.map((v) => v.productId.toHexString()))].map(
+    (id) => new Types.ObjectId(id),
+  );
+  const products = await ProductModel.find({ _id: { $in: productIds } }, null, options).lean<
+    ProductRecord[]
+  >();
+  const categoryIds = [
+    ...new Set(products.flatMap((p) => (p.categoryId ? [p.categoryId.toHexString()] : []))),
+  ].map((id) => new Types.ObjectId(id));
+  const activeCategories = new Set(
+    (
+      await CategoryModel.find(
+        { _id: { $in: categoryIds }, active: true },
+        { _id: 1 },
+        options,
+      ).lean<{ _id: Types.ObjectId }[]>()
+    ).map((c) => c._id.toHexString()),
+  );
+  const productById = new Map(products.map((p) => [p._id.toHexString(), p]));
+  const views = new Map<string, SaleView>();
+  for (const variant of variants) {
+    const product = productById.get(variant.productId.toHexString());
+    if (!product) continue;
+    views.set(variant._id.toHexString(), {
+      variant,
+      product,
+      sellable:
+        variant.active &&
+        product.status === ProductStatus.PUBLISHED &&
+        !product.posOffSale &&
+        product.categoryId !== null &&
+        activeCategories.has(product.categoryId.toHexString()),
+    });
+  }
+  return views;
 }

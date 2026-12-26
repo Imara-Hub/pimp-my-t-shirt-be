@@ -85,6 +85,8 @@ export interface ReservationLine {
   productId: Types.ObjectId;
   sku: string;
   quantity: number;
+  /** Set when the line is held in the POS (its POS SKU); its stock is the POS's. */
+  posSku?: string | null;
 }
 
 /** Stock set aside for one order (rule 6). Lines are fixed once created. */
@@ -100,6 +102,11 @@ export interface ReservationRecord {
   committedAt: Date | null;
   releasedAt: Date | null;
   releaseReason: string | null;
+  /**
+   * The POS hold of its POS lines (the online shop's requestId): its later steps (confirm, sell,
+   * release, return) are sent to the POS. Null when nothing is held in the POS.
+   */
+  posRequestId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -110,6 +117,7 @@ const lineSchema = new Schema<ReservationLine>(
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
     sku: { type: String, required: true },
     quantity: { type: Number, required: true, min: 1 },
+    posSku: { type: String, default: null },
   },
   { _id: false },
 );
@@ -124,6 +132,7 @@ const reservationSchema = new Schema<ReservationRecord>(
     committedAt: { type: Date, default: null },
     releasedAt: { type: Date, default: null },
     releaseReason: { type: String, default: null },
+    posRequestId: { type: String, default: null },
   },
   { timestamps: true, versionKey: false },
 );

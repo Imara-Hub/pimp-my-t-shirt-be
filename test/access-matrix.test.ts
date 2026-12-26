@@ -25,6 +25,14 @@ interface Operation {
 
 const OPERATIONS: Operation[] = [
   { field: 'Query.health', roles: [], source: '{ health { status } }' },
+  { field: 'Query.ownerSignUpOpen', roles: [], source: '{ ownerSignUpOpen }' },
+  {
+    field: 'Mutation.signUpOwner',
+    roles: [],
+    // A weak password: refused by validation, so no OWNER is created by this check.
+    source:
+      'mutation { signUpOwner(input: { name: "x", email: "x@example.com", password: "x" }) { accessToken } }',
+  },
   { field: 'Query.me', roles: ALL, source: '{ me { id } }' },
   {
     field: 'Query.staffMembers',
@@ -146,6 +154,21 @@ const OPERATIONS: Operation[] = [
     source: `mutation { createProduct(input: { name: { sw: "a", en: "a" }, categoryId: "${UNKNOWN_ID}", price: 0 }) { id } }`,
   },
   {
+    field: 'Mutation.createPrintedProduct',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { createPrintedProduct(input: { baseProductId: "${UNKNOWN_ID}", name: { sw: "a", en: "a" }, printFee: 0 }) { id } }`,
+  },
+  {
+    field: 'Query.posSyncStatus',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ posSyncStatus { connected } }',
+  },
+  {
+    field: 'Mutation.syncFromPos',
+    roles: ['OWNER', 'MANAGER'],
+    source: 'mutation { syncFromPos { status { connected } } }',
+  },
+  {
     field: 'Mutation.updateProduct',
     roles: ['OWNER', 'MANAGER'],
     source: `mutation { updateProduct(id: "${UNKNOWN_ID}", input: { price: 1000 }) { id } }`,
@@ -154,6 +177,11 @@ const OPERATIONS: Operation[] = [
     field: 'Mutation.setProductStatus',
     roles: ['OWNER', 'MANAGER'],
     source: `mutation { setProductStatus(id: "${UNKNOWN_ID}", status: PUBLISHED) { id } }`,
+  },
+  {
+    field: 'Mutation.publishReadyProducts',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { publishReadyProducts { published } }`,
   },
   {
     field: 'Mutation.addProductColour',
@@ -225,6 +253,314 @@ const OPERATIONS: Operation[] = [
     roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
     source: `{ customer(id: "${UNKNOWN_ID}") { id } }`,
   },
+  { field: 'Query.deliveryOptions', roles: [], source: '{ deliveryOptions { zones { id } } }' },
+  {
+    field: 'Query.deliveryZones',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: '{ deliveryZones { id fee } }',
+  },
+  {
+    field: 'Mutation.createDeliveryZone',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      'mutation { createDeliveryZone(input: { name: { sw: "", en: "" }, fee: -1, estimatedDays: { min: 1, max: 1 } }) { id } }',
+  },
+  {
+    field: 'Mutation.updateDeliveryZone',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateDeliveryZone(id: "${UNKNOWN_ID}", input: { fee: 1 }) { id } }`,
+  },
+  {
+    field: 'Query.quoteCart',
+    roles: [],
+    source: `{ quoteCart(token: "${'x'.repeat(40)}") { total } }`,
+  },
+  { field: 'Mutation.createCart', roles: [], source: 'mutation { createCart { token } }' },
+  {
+    field: 'Mutation.addCartItem',
+    roles: [],
+    source: `mutation { addCartItem(token: "x", input: { variantId: "${UNKNOWN_ID}", quantity: 1 }) { total } }`,
+  },
+  {
+    field: 'Mutation.setCartItemQuantity',
+    roles: [],
+    source: `mutation { setCartItemQuantity(token: "x", input: { variantId: "${UNKNOWN_ID}", quantity: 0 }) { total } }`,
+  },
+  {
+    field: 'Mutation.removeCartItem',
+    roles: [],
+    source: `mutation { removeCartItem(token: "x", variantId: "${UNKNOWN_ID}") { total } }`,
+  },
+  {
+    field: 'Mutation.setCartDelivery',
+    roles: [],
+    source: 'mutation { setCartDelivery(token: "x", input: { method: PICKUP }) { total } }',
+  },
+  {
+    field: 'Mutation.acceptCartChanges',
+    roles: [],
+    source: 'mutation { acceptCartChanges(token: "x") { total } }',
+  },
+  {
+    field: 'Query.trackOrder',
+    roles: [],
+    source: '{ trackOrder(publicCode: "AAAAAAAA", phone: "0712345678") { status } }',
+  },
+  {
+    field: 'Query.order',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `{ order(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Query.orderByNumber',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: '{ orderByNumber(number: "W-999999") { id } }',
+  },
+  {
+    field: 'Mutation.placeOrder',
+    roles: [],
+    source:
+      'mutation { placeOrder(input: { cartToken: "x", clientRequestId: "x", paymentMethod: ONLINE, customer: { name: "x", phone: "x" }, expectedTotal: 0 }) { created } }',
+  },
+  {
+    field: 'Mutation.confirmOrderPhone',
+    roles: [],
+    source: 'mutation { confirmOrderPhone(publicCode: "x", code: "x") { status } }',
+  },
+  {
+    field: 'Mutation.resendOrderCode',
+    roles: [],
+    source: 'mutation { resendOrderCode(publicCode: "x") { status } }',
+  },
+  {
+    field: 'Mutation.retryOrderPayment',
+    roles: [],
+    source: 'mutation { retryOrderPayment(input: { publicCode: "x", phone: "x" }) { status } }',
+  },
+  {
+    field: 'Query.paymentIssues',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ paymentIssues { edges { cursor } } }',
+  },
+  {
+    field: 'Query.refundDueOrders',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ refundDueOrders { edges { cursor } } }',
+  },
+  {
+    field: 'Query.orders',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: '{ orders { edges { cursor } } }',
+  },
+  {
+    field: 'Mutation.updateOrderStatus',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { updateOrderStatus(id: "${UNKNOWN_ID}", input: { status: PACKED }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateOrderCourier',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { updateOrderCourier(id: "${UNKNOWN_ID}", input: { name: "x" }) { id } }`,
+  },
+  {
+    field: 'Mutation.addOrderNote',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { addOrderNote(id: "${UNKNOWN_ID}", text: "x") { id } }`,
+  },
+  {
+    field: 'Mutation.recordOrderPayment',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF'],
+    source: `mutation { recordOrderPayment(id: "${UNKNOWN_ID}", input: { amount: 1, method: CASH }) { id } }`,
+  },
+  {
+    field: 'Mutation.cancelOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { cancelOrder(id: "${UNKNOWN_ID}", reason: "x") { id } }`,
+  },
+  {
+    field: 'Mutation.restockReturnedOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { restockReturnedOrder(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Mutation.recordOrderRefund',
+    roles: ['OWNER'],
+    source: `mutation { recordOrderRefund(id: "${UNKNOWN_ID}", input: { amount: 1, method: CASH, reference: "xxx" }) { id } }`,
+  },
+  {
+    field: 'Mutation.recordPaymentRefund',
+    roles: ['OWNER'],
+    source: `mutation { recordPaymentRefund(paymentId: "${UNKNOWN_ID}", input: { method: CASH, reference: "xxx" }) { id } }`,
+  },
+  {
+    field: 'Query.liveSessions',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ liveSessions { edges { cursor } } }',
+  },
+  {
+    field: 'Query.liveSession',
+    roles: ['OWNER', 'MANAGER'],
+    source: `{ liveSession(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  { field: 'Query.liveLink', roles: [], source: '{ liveLink(code: "ZZZZZZ") { code } }' },
+  { field: 'Query.currentLive', roles: [], source: '{ currentLive { code } }' },
+  {
+    field: 'Mutation.createLiveSession',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { createLiveSession(input: { title: { sw: "a", en: "a" }, products: [{ productId: "${UNKNOWN_ID}", livePrice: 1 }] }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateLiveSession',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateLiveSession(id: "${UNKNOWN_ID}", input: {}) { id } }`,
+  },
+  {
+    field: 'Mutation.setLiveSessionStatus',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { setLiveSessionStatus(id: "${UNKNOWN_ID}", status: ENDED) { id } }`,
+  },
+  {
+    field: 'Mutation.openLiveLink',
+    roles: [],
+    source: 'mutation { openLiveLink(code: "ZZZZZZ") { code } }',
+  },
+  {
+    field: 'Mutation.setCartLiveSession',
+    roles: [],
+    source: 'mutation { setCartLiveSession(token: "x", code: null) { total } }',
+  },
+  {
+    field: 'Query.discountCodes',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ discountCodes { edges { cursor } } }',
+  },
+  {
+    field: 'Query.discountCode',
+    roles: ['OWNER', 'MANAGER'],
+    source: `{ discountCode(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Mutation.createDiscountCode',
+    roles: ['OWNER', 'MANAGER'],
+    source: 'mutation { createDiscountCode(input: { code: "a b", type: FIXED, value: 1 }) { id } }',
+  },
+  {
+    field: 'Mutation.updateDiscountCode',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { updateDiscountCode(id: "${UNKNOWN_ID}", input: { active: false }) { id } }`,
+  },
+  {
+    field: 'Mutation.setCartDiscount',
+    roles: [],
+    source: 'mutation { setCartDiscount(token: "x", code: null) { total } }',
+  },
+  {
+    field: 'Query.salesReport',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      '{ salesReport(period: { from: "2027-03-01", to: "2027-03-02" }, groupBy: DAY) { totals { sales } } }',
+  },
+  {
+    field: 'Query.itemSalesReport',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      '{ itemSalesReport(period: { from: "2027-03-01", to: "2027-03-02" }, groupBy: SIZE) { totals { units } } }',
+  },
+  {
+    field: 'Query.liveSessionReport',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ liveSessionReport(period: { from: "2027-03-01", to: "2027-03-02" }) { id } }',
+  },
+  {
+    field: 'Query.stockValueReport',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ stockValueReport { totals { units } } }',
+  },
+  {
+    field: 'Query.reportCsv',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ reportCsv(report: STOCK_VALUE) { filename } }',
+  },
+  {
+    field: 'Query.notificationOutbox',
+    roles: ['OWNER', 'MANAGER'],
+    source: '{ notificationOutbox { edges { cursor } } }',
+  },
+  {
+    field: 'Mutation.retryNotification',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { retryNotification(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  // Feature 15: custom DTF orders. Unknown ids or invalid input, so nothing changes.
+  {
+    field: 'Mutation.requestPreviewUpload',
+    roles: ['OWNER', 'MANAGER'],
+    source:
+      'mutation { requestPreviewUpload(input: { contentType: "text/html", size: 10, fileName: "a.html" }) { uploadId } }',
+  },
+  {
+    field: 'Mutation.completePreviewUpload',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { completePreviewUpload(uploadId: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Query.customOrders',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF', 'PRINT_OPERATOR'],
+    source: '{ customOrders { edges { cursor } } }',
+  },
+  {
+    field: 'Query.customOrder',
+    roles: ['OWNER', 'MANAGER', 'ORDER_STAFF', 'PRINT_OPERATOR'],
+    source: `{ customOrder(id: "${UNKNOWN_ID}") { id } }`,
+  },
+  {
+    field: 'Query.trackCustomOrder',
+    roles: [],
+    source: '{ trackCustomOrder(publicCode: "AAAAAAAA", phone: "0712345678") { status } }',
+  },
+  {
+    field: 'Mutation.submitCustomOrder',
+    roles: [],
+    source: `mutation { submitCustomOrder(input: { productId: "${UNKNOWN_ID}", colourId: "${UNKNOWN_ID}", sizes: [], prints: [], designUploadId: "${UNKNOWN_ID}", uploadKey: "x", customer: { name: "A", phone: "0712345678" }, delivery: { method: PICKUP } }) { status } }`,
+  },
+  {
+    field: 'Mutation.approveCustomQuote',
+    roles: [],
+    source:
+      'mutation { approveCustomQuote(input: { publicCode: "AAAAAAAA", phone: "0712345678", version: 1, payChoice: FULL }) { status } }',
+  },
+  {
+    field: 'Mutation.requestCustomChanges',
+    roles: [],
+    source:
+      'mutation { requestCustomChanges(input: { publicCode: "AAAAAAAA", phone: "0712345678", message: "x" }) { status } }',
+  },
+  {
+    field: 'Mutation.payCustomOrder',
+    roles: [],
+    source:
+      'mutation { payCustomOrder(input: { publicCode: "AAAAAAAA", phone: "0712345678" }) { status } }',
+  },
+  {
+    field: 'Mutation.quoteCustomOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { quoteCustomOrder(id: "${UNKNOWN_ID}", input: { shirtUnitPrice: 1, printUnitPrice: 1, designFee: 0, previewUploadId: "${UNKNOWN_ID}" }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateCustomPrintStatus',
+    roles: ['OWNER', 'MANAGER', 'PRINT_OPERATOR'],
+    source: `mutation { updateCustomPrintStatus(id: "${UNKNOWN_ID}", status: PRINTED) { id } }`,
+  },
+  {
+    field: 'Mutation.rejectCustomOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { rejectCustomOrder(id: "${UNKNOWN_ID}", reason: "x") { id } }`,
+  },
+  {
+    field: 'Mutation.cancelCustomOrder',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { cancelCustomOrder(id: "${UNKNOWN_ID}", reason: "x") { id } }`,
+  },
   // Development only (dev.graphql): public, and absent from the production schema (tested below).
   {
     field: 'Query.devSmsInbox',
@@ -250,6 +586,91 @@ const OPERATIONS: Operation[] = [
     field: 'Mutation.devRecordCustomer',
     roles: [],
     source: 'mutation { devRecordCustomer(input: { phone: "x", name: "x" }) { id } }',
+  },
+  {
+    field: 'Mutation.devSimulatePayment',
+    roles: [],
+    source:
+      'mutation { devSimulatePayment(input: { publicCode: "x", outcome: SUCCEEDED }) { body } }',
+  },
+  {
+    field: 'Mutation.devCheckPendingPayments',
+    roles: [],
+    source: 'mutation { devCheckPendingPayments }',
+  },
+  {
+    field: 'Query.devEmailInbox',
+    roles: [],
+    source: '{ devEmailInbox(to: "a@example.com") { subject } }',
+  },
+  {
+    field: 'Mutation.devSendNotifications',
+    roles: [],
+    source: 'mutation { devSendNotifications }',
+  },
+  {
+    field: 'Mutation.devSendPosCalls',
+    roles: [],
+    source: 'mutation { devSendPosCalls { sent failed } }',
+  },
+  {
+    field: 'Query.devQuoteDelivery',
+    roles: [],
+    source: '{ devQuoteDelivery(method: PICKUP, subtotal: 1000) { fee } }',
+  },
+  // Shop content (storefront banners, featured sections, info pages) and the dashboard home.
+  { field: 'Query.homeBanners', roles: [], source: '{ homeBanners { id } }' },
+  { field: 'Query.homeSections', roles: [], source: '{ homeSections { id } }' },
+  { field: 'Query.infoPage', roles: [], source: '{ infoPage(key: ABOUT) { key } }' },
+  { field: 'Query.infoPages', roles: [], source: '{ infoPages { key } }' },
+  { field: 'Query.contentBanners', roles: ['MANAGER'], source: '{ contentBanners { id } }' },
+  {
+    field: 'Query.contentHomeSections',
+    roles: ['MANAGER'],
+    source: '{ contentHomeSections { id } }',
+  },
+  { field: 'Query.contentInfoPages', roles: ['MANAGER'], source: '{ contentInfoPages { key } }' },
+  {
+    field: 'Mutation.createBanner',
+    roles: ['MANAGER'],
+    source: `mutation { createBanner(input: { title: { sw: "", en: "" }, imageUploadId: "${UNKNOWN_ID}" }) { id } }`,
+  },
+  {
+    field: 'Mutation.updateBanner',
+    roles: ['MANAGER'],
+    source: `mutation { updateBanner(id: "${UNKNOWN_ID}", input: {}) { id } }`,
+  },
+  {
+    field: 'Mutation.deleteBanner',
+    roles: ['MANAGER'],
+    source: `mutation { deleteBanner(id: "${UNKNOWN_ID}") }`,
+  },
+  {
+    field: 'Mutation.createHomeSection',
+    roles: ['MANAGER'],
+    source:
+      'mutation { createHomeSection(input: { title: { sw: "", en: "" }, productIds: [] }) { id } }',
+  },
+  {
+    field: 'Mutation.updateHomeSection',
+    roles: ['MANAGER'],
+    source: `mutation { updateHomeSection(id: "${UNKNOWN_ID}", input: {}) { id } }`,
+  },
+  {
+    field: 'Mutation.deleteHomeSection',
+    roles: ['MANAGER'],
+    source: `mutation { deleteHomeSection(id: "${UNKNOWN_ID}") }`,
+  },
+  {
+    field: 'Mutation.saveInfoPage',
+    roles: ['MANAGER'],
+    source:
+      'mutation { saveInfoPage(key: ABOUT, input: { title: { sw: "", en: "" }, sections: [], published: false }) { key } }',
+  },
+  {
+    field: 'Query.dashboardSummary',
+    roles: ['MANAGER', 'ORDER_STAFF', 'PRINT_OPERATOR'],
+    source: '{ dashboardSummary { lowStock } }',
   },
 ];
 
