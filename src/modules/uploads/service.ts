@@ -65,7 +65,13 @@ const zFileName = z
 const zSize = z.number().int().min(1);
 
 const RequestImageUploadInput = z.object({
-  purpose: z.enum([UploadPurpose.PRODUCT_PHOTO, UploadPurpose.SHOP_LOGO]),
+  purpose: z.enum([
+    UploadPurpose.PRODUCT_PHOTO,
+    UploadPurpose.SHOP_LOGO,
+    UploadPurpose.CATEGORY_IMAGE,
+    UploadPurpose.BANNER_IMAGE,
+    UploadPurpose.PAGE_IMAGE,
+  ]),
   contentType: z.string().trim().toLowerCase(),
   size: zSize,
   fileName: zFileName,
@@ -121,6 +127,24 @@ async function createUpload(
   return { upload: created!.toObject<UploadRecord>(), target };
 }
 
+/** A staff upload's link (no upload key: staff uploads are tied to the staff member). */
+async function staffUploadTarget(
+  actor: StaffActor,
+  purpose: UploadPurpose,
+  input: { fileName: string; contentType: string; size: number },
+  rule: { maxBytes: number },
+): Promise<UploadTarget> {
+  const { upload, target } = await createUpload({
+    purpose,
+    fileName: input.fileName,
+    declaredType: input.contentType,
+    declaredSize: input.size,
+    createdBy: new Types.ObjectId(actor.staffId),
+    uploadKeyHash: null,
+  });
+  return { ...target, uploadId: upload._id.toHexString(), maxBytes: rule.maxBytes };
+}
+
 /** Staff: an upload link for a product photo (OWNER, MANAGER) or the shop logo (OWNER). */
 export async function requestImageUpload(
   actor: StaffActor,
@@ -132,15 +156,7 @@ export async function requestImageUpload(
   checkDeclared(rule, input.contentType, input.size);
   await uploadLimits.imageRequestsByStaff.hit(actor.staffId);
 
-  const { upload, target } = await createUpload({
-    purpose: input.purpose,
-    fileName: input.fileName,
-    declaredType: input.contentType,
-    declaredSize: input.size,
-    createdBy: new Types.ObjectId(actor.staffId),
-    uploadKeyHash: null,
-  });
-  return { ...target, uploadId: upload._id.toHexString(), maxBytes: rule.maxBytes };
+  return staffUploadTarget(actor, input.purpose, input, rule);
 }
 
 /**
@@ -233,6 +249,22 @@ async function settledResult(id: Types.ObjectId): Promise<UploadRecord> {
   );
 }
 
+/** The file's real type when it is one of `types`; otherwise the upload is rejected (throws). */
+async function allowedType(
+  upload: UploadRecord,
+  types: readonly string[],
+  bytes: Buffer | null,
+): Promise<string> {
+  const type = bytes ? await detectType(bytes) : null;
+  if (!type || !types.includes(type)) {
+    return reject(
+      upload,
+      new Rejection(ErrorCode.INVALID_FILE_TYPE, `Allowed: ${types.join(', ')}`),
+    );
+  }
+  return type;
+}
+
 async function detectType(buffer: Buffer): Promise<string | null> {
   return (await fileTypeFromBuffer(buffer))?.mime ?? null;
 }
@@ -269,26 +301,14 @@ async function processUpload(id: Types.ObjectId): Promise<UploadRecord> {
 
     if (rule.kind === 'design') {
       const start = await storage.read('private', upload.storageKey, SNIFF_BYTES);
-      const type = start ? await detectType(start) : null;
-      if (!type || !rule.types.includes(type)) {
-        return await reject(
-          upload,
-          new Rejection(ErrorCode.INVALID_FILE_TYPE, `Allowed: ${rule.types.join(', ')}`),
-        );
-      }
+      const type = await allowedType(upload, rule.types, start);
       return await markReady(upload, { contentType: type, size: head.size, variants: [] });
     }
 
     const body = await storage.read('private', upload.storageKey);
     if (!body)
       throw new AppError(ErrorCode.UPLOAD_NOT_RECEIVED, 'The file has not been uploaded yet');
-    const type = await detectType(body);
-    if (!type || !rule.types.includes(type)) {
-      return await reject(
-        upload,
-        new Rejection(ErrorCode.INVALID_FILE_TYPE, `Allowed: ${rule.types.join(', ')}`),
-      );
-    }
+    const type = await allowedType(upload, rule.types, body);
     let processed: Awaited<ReturnType<typeof toWebpVariants>>;
     try {
       processed = await toWebpVariants(body, rule.variants);
@@ -450,15 +470,7 @@ export async function requestPreviewUpload(
   const rule = UPLOAD_RULES.CUSTOM_PREVIEW;
   checkDeclared(rule, input.contentType, input.size);
   await uploadLimits.imageRequestsByStaff.hit(actor.staffId);
-  const { upload, target } = await createUpload({
-    purpose: UploadPurpose.CUSTOM_PREVIEW,
-    fileName: input.fileName,
-    declaredType: input.contentType,
-    declaredSize: input.size,
-    createdBy: new Types.ObjectId(actor.staffId),
-    uploadKeyHash: null,
-  });
-  return { ...target, uploadId: upload._id.toHexString(), maxBytes: rule.maxBytes };
+  return staffUploadTarget(actor, UploadPurpose.CUSTOM_PREVIEW, input, rule);
 }
 
 /** Staff: checks the preview's real type (PNG, JPEG, WebP or PDF). */
@@ -525,6 +537,59 @@ export async function detachUpload(
     { $set: { attachedTo: null, attachedAt: null } },
     { session },
   );
+}
+
+/** An image in use, as stored on what uses it: the upload and the public keys of its versions. */
+export interface AttachedImage {
+  uploadId: Types.ObjectId;
+  key: string;
+  thumbnailKey: string;
+}
+
+/**
+ * Sets an image field (a logo, a category image, a banner...): attaches the new READY upload, or
+ * none when `uploadId` is null, and frees the one it replaces. Inside the caller's transaction.
+ * Giving the same upload again keeps it.
+ */
+export async function replaceImage(
+  input: {
+    uploadId: string | null;
+    purpose: UploadPurpose;
+    owner: AttachTarget;
+    previous: Types.ObjectId | null;
+  },
+  session: ClientSession,
+): Promise<AttachedImage | null> {
+  let next: AttachedImage | null = null;
+  if (input.uploadId !== null) {
+    const upload = await attachUpload(
+      { uploadId: input.uploadId, purpose: input.purpose, owner: input.owner },
+      session,
+    );
+    next = {
+      uploadId: upload._id,
+      key: variantKey(upload, 'large')!,
+      thumbnailKey: variantKey(upload, 'thumb')!,
+    };
+  }
+  if (input.previous && input.previous.toHexString() !== input.uploadId) {
+    await detachUpload(input.previous, session);
+  }
+  return next;
+}
+
+/** The stored columns of an image field named `prefix` (logo → logoUploadId, logoKey, ...). */
+export function imageColumns<P extends string>(
+  prefix: P,
+  image: AttachedImage | null,
+): Record<`${P}UploadId`, Types.ObjectId | null> &
+  Record<`${P}Key` | `${P}ThumbnailKey`, string | null> {
+  return {
+    [`${prefix}UploadId`]: image?.uploadId ?? null,
+    [`${prefix}Key`]: image?.key ?? null,
+    [`${prefix}ThumbnailKey`]: image?.thumbnailKey ?? null,
+  } as Record<`${P}UploadId`, Types.ObjectId | null> &
+    Record<`${P}Key` | `${P}ThumbnailKey`, string | null>;
 }
 
 /** Public bucket key of an image upload's `large` or `thumb` version. */

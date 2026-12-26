@@ -30,6 +30,8 @@ enum StockMovementType {
   RELEASE
   "Left the shelf: shipped, picked up or printing started (on hand and reserved go down)."
   COMMIT
+  "What changed in the POS (a till sale, a delivery, a print order), applied here by the sync."
+  POS_SYNC
 }
 
 "One change to a variant's stock. Never edited or deleted."

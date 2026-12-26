@@ -3,12 +3,11 @@ import { z } from 'zod';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { logger } from '../../lib/logger.js';
 import {
-  afterCursorFilter,
   keysetAfterFilter,
-  toConnection,
   toKeysetConnection,
   type Connection,
   type KeysetSort,
+  newestFirst,
 } from '../../lib/pagination.js';
 import { statusesLeadingTo, transitionError } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
@@ -36,6 +35,9 @@ import {
   type VariantRecord,
   type VariantView,
 } from '../catalogue/model.js';
+import { posConnected } from '../../lib/pos-link.js';
+import { queuePosCall } from '../pos/calls.js';
+import type { PosHoldAnswer } from '../pos/client.js';
 import { getSettings } from '../settings/service.js';
 import {
   ReservationModel,
@@ -128,6 +130,11 @@ const ReserveInput = z
       .max(24 * 60)
       .optional(),
     reference: z.string().trim().min(1).max(100).nullish(),
+    /**
+     * POS mode: the POS hold already taken for these lines (withPosHold, outside the transaction).
+     * Required when a line sells POS stock; its lines must be exactly the POS lines of this one.
+     */
+    posHold: z.custom<PosHoldAnswer>((v) => typeof v === 'object' && v !== null).nullish(),
   })
   .strict();
 export type ReserveInput = z.input<typeof ReserveInput>;
@@ -239,6 +246,75 @@ async function auditStaffChange(
   );
 }
 
+/** A variant selling POS stock is counted in the POS only: received, counted and written off there. */
+function refusePosStock(variant: Pick<VariantRecord, 'posVariantId'> | null): void {
+  if (variant?.posVariantId) {
+    throw new AppError(
+      ErrorCode.POS_MANAGED,
+      'This stock is counted in the POS: receive, count or write it off there',
+    );
+  }
+}
+
+async function refusePosVariant(id: Types.ObjectId, session: ClientSession): Promise<void> {
+  refusePosStock(
+    await VariantModel.findById(id, { posVariantId: 1 }, { session }).lean<
+      Pick<VariantRecord, 'posVariantId'>
+    >(),
+  );
+}
+
+// --- POS stock (the sync) ---------------------------------------------------------------------
+
+/**
+ * Copies the POS's stock of one POS variant onto every variant here that sells it (a plain shirt and
+ * the designs printed on it), when the numbers are newer than the ones copied before (the POS's
+ * stockVersion), so an old answer arriving late never overwrites a newer one. In POS mode the POS's
+ * reserved already counts this shop's holds. Each change is a POS_SYNC movement (rule 5). Returns how
+ * many variants changed.
+ */
+export async function applyPosNumbers(
+  pos: { id: string; onHand: number; reserved: number; stockVersion: number },
+  session: ClientSession,
+): Promise<number> {
+  const older = {
+    posVariantId: pos.id,
+    $or: [{ posStockVersion: null }, { posStockVersion: { $lt: pos.stockVersion } }],
+  };
+  const stale = await VariantModel.find(older, null, { session }).lean<VariantRecord[]>();
+  let changed = 0;
+  for (const before of stale) {
+    const after = await VariantModel.findOneAndUpdate(
+      { _id: before._id, ...older },
+      {
+        $set: {
+          onHand: pos.onHand,
+          // The POS never holds more than it has; kept true here whatever arrives.
+          reserved: Math.min(pos.reserved, pos.onHand),
+          posStockVersion: pos.stockVersion,
+        },
+      },
+      { returnDocument: 'after', session },
+    ).lean<VariantRecord>();
+    if (!after) continue; // a newer answer was applied meanwhile
+    const change = {
+      onHand: after.onHand - before.onHand,
+      reserved: after.reserved - before.reserved,
+    };
+    if (change.onHand === 0 && change.reserved === 0) continue;
+    changed++;
+    await recordMovement(
+      StockMovementType.POS_SYNC,
+      after,
+      change,
+      SYSTEM_ACTOR,
+      { reason: 'POS' },
+      session,
+    );
+  }
+  return changed;
+}
+
 // --- staff changes (OWNER, MANAGER) -----------------------------------------------------------
 
 /** Adds stock to the shelf. Audited and recorded as a RECEIVE movement. */
@@ -254,6 +330,7 @@ export async function receiveStockIn(
 ): Promise<VariantView> {
   const input = parseInput(ReceiveInput, rawInput);
   const id = new Types.ObjectId(input.variantId);
+  await refusePosVariant(id, session);
   const after = await updateVariantIf(id, {}, { $inc: { onHand: input.quantity } }, session);
   if (!after) throw notFound('Variant');
   await recordMovement(
@@ -287,6 +364,7 @@ export async function adjustStock(actor: Actor, rawInput: unknown): Promise<Vari
   return withTransaction(async (session) => {
     const before = await VariantModel.findById(id, null, { session }).lean<VariantRecord>();
     if (!before) throw notFound('Variant');
+    refusePosStock(before);
     if (counted === before.onHand) return viewOf(before, session);
     const after = await updateVariantIf(
       id,
@@ -319,6 +397,7 @@ export async function writeOffStock(actor: Actor, rawInput: unknown): Promise<Va
   const input = parseInput(WriteOffInput, rawInput);
   const id = new Types.ObjectId(input.variantId);
   return withTransaction(async (session) => {
+    await refusePosVariant(id, session);
     const after = await updateVariantIf(
       id,
       availableAtLeast(input.quantity),
@@ -381,8 +460,30 @@ export async function reserveStock(
   const reference = input.reference ?? null;
 
   const lines: ReservationLine[] = [];
+  const posLines = new Map<string, number>();
   for (const [key, quantity] of [...quantities].sort(([a], [b]) => a.localeCompare(b))) {
     const id = new Types.ObjectId(key);
+    const pos = posConnected()
+      ? await VariantModel.findById(
+          id,
+          { posSku: 1, active: 1, productId: 1, sku: 1 },
+          { session },
+        ).lean<Pick<VariantRecord, 'posSku' | 'active' | 'productId' | 'sku'>>()
+      : null;
+    if (pos?.posSku) {
+      // Held in the POS (the hold is checked below); this shop's numbers are the POS's.
+      if (!pos.active)
+        throw new AppError(ErrorCode.OUT_OF_STOCK, 'Not enough stock', { variantId: key });
+      posLines.set(pos.posSku, (posLines.get(pos.posSku) ?? 0) + quantity);
+      lines.push({
+        variantId: id,
+        productId: pos.productId,
+        sku: pos.sku,
+        quantity,
+        posSku: pos.posSku,
+      });
+      continue;
+    }
     const after = await updateVariantIf(
       id,
       { active: true, ...availableAtLeast(quantity) },
@@ -404,6 +505,10 @@ export async function reserveStock(
     lines.push({ variantId: id, productId: after.productId, sku: after.sku, quantity });
   }
 
+  const posHold = posLines.size ? checkPosHold(input.posHold ?? null, posLines) : null;
+  if (posHold) {
+    for (const stock of posHold.variants) await applyPosNumbers(stock, session);
+  }
   const [created] = await ReservationModel.create(
     [
       {
@@ -412,11 +517,42 @@ export async function reserveStock(
         lines,
         expiresAt: new Date(Date.now() + holdMinutes * 60_000),
         reference,
+        posRequestId: posHold?.requestId ?? null,
       },
     ],
     { session },
   );
   return created!.toObject<ReservationRecord>();
+}
+
+/**
+ * The POS hold must hold exactly the POS lines of the reservation (the cart could change between the
+ * hold, taken before the transaction, and the transaction): otherwise the checkout is tried again.
+ */
+function checkPosHold(hold: PosHoldAnswer | null, wanted: Map<string, number>): PosHoldAnswer {
+  if (!hold) {
+    throw new Error('Stock from the POS is reserved with its POS hold (withPosHold) only');
+  }
+  const held = new Map<string, number>();
+  for (const l of hold.lines) held.set(l.sku, (held.get(l.sku) ?? 0) + l.quantity);
+  const same = held.size === wanted.size && [...wanted].every(([sku, q]) => held.get(sku) === q);
+  if (!same || (hold.status !== 'HELD' && hold.status !== 'CONFIRMED')) {
+    throw new AppError(ErrorCode.BAD_REQUEST, 'The order changed during checkout: try again');
+  }
+  return hold;
+}
+
+/** The POS step of a reservation held in the POS, queued in the same transaction. */
+async function queuePosStep(
+  reservation: ReservationRecord,
+  op: 'CONFIRM' | 'SELL' | 'RELEASE',
+  session: ClientSession,
+): Promise<void> {
+  if (!reservation.posRequestId) return;
+  await queuePosCall(
+    { requestId: reservation.posRequestId, op, reference: reservation.reference ?? '' },
+    session,
+  );
 }
 
 /** Statuses that may move to `to` (rule 9). */
@@ -444,6 +580,37 @@ async function moveReservation(
 }
 
 /** Applies `update` to every line's variant; the condition always holds unless data was edited by hand. */
+/**
+ * The lines of `reservation` whose stock is the POS's (by variant id): this shop never changes those
+ * numbers itself while the POS is connected, they are copies. That includes a line of an order held
+ * here before the POS link: the POS never held it, so there is nothing to give back there either.
+ */
+async function posLinesOf(
+  reservation: ReservationRecord,
+  session: ClientSession,
+): Promise<Set<string>> {
+  if (!posConnected()) return new Set();
+  const ids = reservation.lines.filter((l) => !l.posSku).map((l) => l.variantId);
+  const linked = ids.length
+    ? await VariantModel.find(
+        { _id: { $in: ids }, posSku: { $ne: null } },
+        { _id: 1 },
+        { session },
+      ).lean<Pick<VariantRecord, '_id'>[]>()
+    : [];
+  const pos = new Set([
+    ...reservation.lines.filter((l) => l.posSku).map((l) => l.variantId.toHexString()),
+    ...linked.map((v) => v._id.toHexString()),
+  ]);
+  if (linked.length && !reservation.posRequestId) {
+    logger.warn(
+      { reservationId: reservation._id.toHexString() },
+      'A hold from before the POS link: its POS shirts are left to the POS numbers',
+    );
+  }
+  return pos;
+}
+
 async function applyToLines(
   reservation: ReservationRecord,
   type: StockMovementType,
@@ -452,7 +619,10 @@ async function applyToLines(
   reason: string | null,
   session: ClientSession,
 ): Promise<void> {
+  const posLines = await posLinesOf(reservation, session);
   for (const line of reservation.lines) {
+    // A line held in the POS moves there; its numbers come back with the POS's answer.
+    if (posLines.has(line.variantId.toHexString())) continue;
     const { onHand, reserved } = change(line.quantity);
     const after = await updateVariantIf(
       line.variantId,
@@ -481,16 +651,18 @@ async function applyToLines(
  * change, so no movement. A HELD reservation past its expiry that the job has not released yet can
  * still be confirmed: its stock is still set aside.
  */
-export function confirmReservation(
+export async function confirmReservation(
   rawId: unknown,
   session: ClientSession,
 ): Promise<ReservationRecord> {
-  return moveReservation(
+  const confirmed = await moveReservation(
     rawId,
     ReservationStatus.CONFIRMED,
     { expiresAt: null, confirmedAt: new Date() },
     session,
   );
+  await queuePosStep(confirmed, 'CONFIRM', session);
+  return confirmed;
 }
 
 /** CONFIRMED to COMMITTED: the stock left the shelf (on hand and reserved both go down). */
@@ -513,6 +685,7 @@ export async function commitReservation(
     null,
     session,
   );
+  await queuePosStep(reservation, 'SELL', session);
   return reservation;
 }
 
@@ -543,6 +716,7 @@ export async function releaseReservation(
     reason,
     session,
   );
+  await queuePosStep(reservation, 'RELEASE', session);
   return reservation;
 }
 
@@ -596,6 +770,7 @@ export async function releaseExpiredHolds(
           ReleaseReason.EXPIRED,
           session,
         );
+        await queuePosStep(claimed, 'RELEASE', session);
         for (const handler of holdExpiredHandlers) await handler(claimed, session);
         return true;
       });
@@ -622,14 +797,10 @@ const MovementArgs = zPageArgs
 /** Movement history, newest first; for one variant, one product, or everything. */
 export async function listMovements(rawArgs: unknown): Promise<Connection<StockMovementRecord>> {
   const args = parseInput(MovementArgs, rawArgs);
-  const filter: Record<string, unknown> = afterCursorFilter(args.after);
+  const filter: Record<string, unknown> = {};
   if (args.variantId) filter.variantId = new Types.ObjectId(args.variantId);
   if (args.productId) filter.productId = new Types.ObjectId(args.productId);
-  const rows = await StockMovementModel.find(filter)
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<StockMovementRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(StockMovementModel, filter, args);
 }
 
 const LOW_STOCK_SORT: KeysetSort = { field: 'available', direction: 1 };
@@ -643,8 +814,36 @@ type LowStockRow = VariantRecord & { available: number; product: ProductRecord }
  */
 export async function listLowStock(rawArgs: unknown): Promise<Connection<VariantView>> {
   const args = parseInput(zPageArgs.strict(), rawArgs);
-  const shopDefault = (await getSettings()).lowStockThreshold;
   const pipeline: PipelineStage[] = [
+    ...(await lowStockStages()),
+    { $match: keysetAfterFilter(LOW_STOCK_SORT, LOW_STOCK_KEY, args.after) },
+    { $sort: { available: 1, _id: 1 } },
+    { $limit: args.first + 1 },
+  ];
+  const rows = await VariantModel.aggregate<LowStockRow>(pipeline);
+  const page = toKeysetConnection(rows, args.first, LOW_STOCK_KEY, (r) => r.available);
+  return {
+    pageInfo: page.pageInfo,
+    edges: page.edges.map(({ cursor, node: { available: _a, product, ...variant } }) => ({
+      cursor,
+      node: { variant, product },
+    })),
+  };
+}
+
+/** How many variants are in the low-stock list. */
+export async function countLowStock(): Promise<number> {
+  const [row] = await VariantModel.aggregate<{ n: number }>([
+    ...(await lowStockStages()),
+    { $count: 'n' },
+  ]);
+  return row?.n ?? 0;
+}
+
+/** The low-stock list's filter: active variants of products not archived, at or under threshold. */
+async function lowStockStages(): Promise<PipelineStage[]> {
+  const shopDefault = (await getSettings()).lowStockThreshold;
+  return [
     { $match: { active: true } },
     { $addFields: { available: { $max: [0, AVAILABLE] } } },
     {
@@ -662,17 +861,5 @@ export async function listLowStock(rawArgs: unknown): Promise<Connection<Variant
     },
     { $unwind: '$product' },
     { $match: { 'product.status': { $ne: ProductStatus.ARCHIVED } } },
-    { $match: keysetAfterFilter(LOW_STOCK_SORT, LOW_STOCK_KEY, args.after) },
-    { $sort: { available: 1, _id: 1 } },
-    { $limit: args.first + 1 },
   ];
-  const rows = await VariantModel.aggregate<LowStockRow>(pipeline);
-  const page = toKeysetConnection(rows, args.first, LOW_STOCK_KEY, (r) => r.available);
-  return {
-    pageInfo: page.pageInfo,
-    edges: page.edges.map(({ cursor, node: { available: _a, product, ...variant } }) => ({
-      cursor,
-      node: { variant, product },
-    })),
-  };
 }

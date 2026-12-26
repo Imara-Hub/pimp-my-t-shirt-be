@@ -5,7 +5,7 @@ import { AppError, notFound } from '../../graphql/errors.js';
 import { normalizeCode, randomCode } from '../../lib/codes.js';
 import { logger } from '../../lib/logger.js';
 import { isDuplicateKeyError } from '../../lib/mongo-errors.js';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { assertTransition, statusesLeadingTo } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
@@ -453,14 +453,13 @@ const ListArgs = zPageArgs.extend({ status: z.enum(LiveSessionStatus).nullish() 
 
 export async function listLiveSessions(rawArgs: unknown): Promise<Connection<LiveSessionRecord>> {
   const args = parseInput(ListArgs, rawArgs);
-  const rows = await LiveSessionModel.find({
-    ...(args.status ? { status: args.status } : {}),
-    ...afterCursorFilter(args.after),
-  })
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<LiveSessionRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(
+    LiveSessionModel,
+    {
+      ...(args.status ? { status: args.status } : {}),
+    },
+    args,
+  );
 }
 
 export async function getLiveSession(rawId: unknown): Promise<LiveSessionRecord | null> {
@@ -568,9 +567,14 @@ export async function openLiveLink(rawCode: unknown, meta: RequestMeta): Promise
   return linkOf({ ...s, visits: s.visits + 1 });
 }
 
+/** The session that is live now, or null. */
+export function liveSessionNow(): Promise<LiveSessionRecord | null> {
+  return LiveSessionModel.findOne(liveNowFilter(new Date())).lean<LiveSessionRecord>();
+}
+
 /** The session that is live now, for the permanent `/live` page; null when none is. */
 export async function currentLive(): Promise<LiveLink | null> {
-  const s = await LiveSessionModel.findOne(liveNowFilter(new Date())).lean<LiveSessionRecord>();
+  const s = await liveSessionNow();
   return s ? linkOf(s) : null;
 }
 

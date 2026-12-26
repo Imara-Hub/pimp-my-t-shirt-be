@@ -41,6 +41,8 @@ export const ErrorCode = {
   UPLOAD_PROCESSING: 'UPLOAD_PROCESSING',
   /** The upload cannot be used here: not ready, wrong kind, or already used elsewhere. */
   UPLOAD_NOT_USABLE: 'UPLOAD_NOT_USABLE',
+  /** Shop content: the most banners or home sections already exist (`details.max`). */
+  CONTENT_LIMIT_REACHED: 'CONTENT_LIMIT_REACHED',
 
   // Feature 5: catalogue
   /** The slug belongs to another product or category (old slugs stay reserved for their product). */
@@ -159,6 +161,17 @@ export const ErrorCode = {
   QUERY_TOO_COMPLEX: 'QUERY_TOO_COMPLEX',
   /** A request with the refresh cookie came from an origin that is not allowed. */
   CSRF_REJECTED: 'CSRF_REJECTED',
+
+  // POS link (products and stock come from the shop's POS)
+  /** This comes from the POS (name, price, cost, sizes, colours, stock): change it there. */
+  POS_MANAGED: 'POS_MANAGED',
+  /** The POS did not answer or refused; the shop keeps its last copy (details: reason). */
+  POS_UNAVAILABLE: 'POS_UNAVAILABLE',
+  /**
+   * The same checkout (clientRequestId) is still being placed by an earlier request. Not a refusal: the
+   * order may still be made, so the buyer sends the same clientRequestId again.
+   */
+  CHECKOUT_IN_PROGRESS: 'CHECKOUT_IN_PROGRESS',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

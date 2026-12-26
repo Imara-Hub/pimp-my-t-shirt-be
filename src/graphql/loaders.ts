@@ -8,7 +8,7 @@ import {
   type ProductRecord,
   type VariantRecord,
 } from '../modules/catalogue/model.js';
-import { slugsOfProducts } from '../modules/catalogue/service.js';
+import { publicProductsByIds, slugsOfProducts } from '../modules/catalogue/service.js';
 import type { ShopSettingsRecord } from '../modules/settings/model.js';
 import { getSettings } from '../modules/settings/service.js';
 import { LiveProductModel, type LiveProductRecord } from '../modules/live/model.js';
@@ -54,6 +54,8 @@ export function createLoaders() {
     productById: byIdLoader((ids) =>
       ProductModel.find({ _id: { $in: ids } }).lean<ProductRecord[]>(),
     ),
+    /** Only products the storefront may show (published, in an active category). */
+    publicProductById: byIdLoader(async (ids) => [...(await publicProductsByIds(ids)).values()]),
     orderById: byIdLoader((ids) => OrderModel.find({ _id: { $in: ids } }).lean<OrderRecord[]>()),
     customOrderById: byIdLoader((ids) =>
       CustomOrderModel.find({ _id: { $in: ids } }).lean<CustomOrderRecord[]>(),

@@ -17,9 +17,13 @@ import { discountsResolvers } from './discounts/resolvers.js';
 import { liveResolvers } from './live/resolvers.js';
 import { reportsResolvers } from './reports/resolvers.js';
 import { customOrdersResolvers } from './custom-orders/resolvers.js';
+import { contentResolvers } from './content/resolvers.js';
+import { dashboardResolvers } from './dashboard/resolvers.js';
 import { notificationsResolvers } from './notifications/resolvers.js';
 import { notificationsDevResolvers } from './notifications/dev.resolvers.js';
 import { paymentsDevResolvers } from './payments/dev.resolvers.js';
+import { posDevResolvers } from './pos/dev.resolvers.js';
+import { posResolvers } from './pos/resolvers.js';
 
 /** Resolvers of every feature module. Each module adds its own here; its schema.graphql is found automatically. */
 export const moduleResolvers: Resolvers[] = [
@@ -40,6 +44,9 @@ export const moduleResolvers: Resolvers[] = [
   discountsResolvers,
   reportsResolvers,
   customOrdersResolvers,
+  contentResolvers,
+  dashboardResolvers,
+  posResolvers,
 ];
 
 /**
@@ -51,4 +58,5 @@ export const devModuleResolvers: Resolvers[] = [
   deliveryDevResolvers,
   paymentsDevResolvers,
   notificationsDevResolvers,
+  posDevResolvers,
 ];

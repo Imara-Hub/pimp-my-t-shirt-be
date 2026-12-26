@@ -191,7 +191,7 @@ extend type Mutation {
   "Pay on delivery: the SMS code confirms the order. It never logs anyone in."
   confirmOrderPhone(publicCode: String!, code: String!): PublicOrder! @public
   "Pay on delivery: a new SMS code (60 seconds apart, at most 3)."
-  resendOrderCode(publicCode: String!): PublicOrder! @public
+  resendOrderCode(publicCode: String!, phone: String!): PublicOrder! @public
 }
 
 # --- Feature 12: order processing ------------------------------------------------------------------

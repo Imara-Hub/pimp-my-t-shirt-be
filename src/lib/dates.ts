@@ -44,3 +44,8 @@ export function shopDaysBetween(from: string, to: string): string[] {
     days.push(day);
   }
 }
+
+/** A Mongo condition for dates from `from` (included) up to `to` (left out); either may be missing. */
+export function dateRange(from?: Date | null, to?: Date | null): { $gte?: Date; $lt?: Date } {
+  return { ...(from ? { $gte: from } : {}), ...(to ? { $lt: to } : {}) };
+}

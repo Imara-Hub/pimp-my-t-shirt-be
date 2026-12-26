@@ -4,11 +4,13 @@ import type { RequestMeta } from '../../graphql/context.js';
 import { AppError, notFound } from '../../graphql/errors.js';
 import { logger } from '../../lib/logger.js';
 import { duplicateKeyOn } from '../../lib/mongo-errors.js';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { maskPhone, zTzMobile } from '../../lib/phone.js';
 import { AttemptLimiter, ipKey } from '../../lib/rate-limit.js';
 import { assertTransition, statusesLeadingTo } from '../../lib/state-machine.js';
 import { withTransaction } from '../../lib/transactions.js';
+import type { PosHoldAnswer } from '../pos/client.js';
+import { withPosHold } from '../pos/holds.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { getPayments } from '../../providers/payment/index.js';
 import {
@@ -79,6 +81,14 @@ async function moveAttempt(
   ).lean<PaymentRecord>();
 }
 
+/** The order's payment in progress ended without money: it can be paid again (UNPAID). */
+async function backToUnpaid(orderId: Types.ObjectId, session: ClientSession): Promise<void> {
+  const order = await OrderModel.findById(orderId, { paymentStatus: 1 }, { session });
+  if (order?.paymentStatus === PaymentStatus.PENDING) {
+    await movePaymentStatus(orderId, PaymentStatus.UNPAID, session);
+  }
+}
+
 /** An attempt that will not be paid: it fails, and the order can be paid again (UNPAID). */
 async function failAttempt(payment: PaymentRecord, note: string): Promise<void> {
   await withTransaction(async (session) => {
@@ -86,11 +96,7 @@ async function failAttempt(payment: PaymentRecord, note: string): Promise<void> 
       note,
       settledAt: new Date(),
     });
-    if (!failed) return;
-    const order = await OrderModel.findById(payment.orderId, { paymentStatus: 1 }, { session });
-    if (order?.paymentStatus === PaymentStatus.PENDING) {
-      await movePaymentStatus(payment.orderId, PaymentStatus.UNPAID, session);
-    }
+    if (failed) await backToUnpaid(payment.orderId, session);
   });
 }
 
@@ -366,11 +372,7 @@ async function applyGatewayAnswer(
           );
         }
       }
-      if (!wasActive) return;
-      const order = await OrderModel.findById(payment.orderId, { paymentStatus: 1 }, { session });
-      if (order?.paymentStatus === PaymentStatus.PENDING) {
-        await movePaymentStatus(payment.orderId, PaymentStatus.UNPAID, session);
-      }
+      if (wasActive) await backToUnpaid(payment.orderId, session);
     });
     logger.warn({ paymentId: payment._id.toHexString(), mismatch }, 'payment does not match');
     return 'MISMATCH';
@@ -385,8 +387,22 @@ async function applyGatewayAnswer(
   // SUCCEEDED, and it matches.
   if (payment.status === PaymentAttemptStatus.SUCCEEDED) return 'ALREADY_SETTLED';
   if (payment.status === PaymentAttemptStatus.MISMATCH) return 'ALREADY_SETTLED';
+  // A late payment on an EXPIRED order takes its stock again; in POS mode that is a new POS hold,
+  // given back if the order does not come back after all.
+  const order = await OrderModel.findById(payment.orderId, { status: 1, lines: 1, number: 1 }).lean<
+    Pick<OrderRecord, 'status' | 'lines' | 'number'>
+  >();
+  const expired = order?.status === OrderStatus.EXPIRED;
   try {
-    return await withTransaction((session) => paySucceeded(payment, session, true));
+    return await withPosHold(
+      {
+        lines: expired ? order.lines : [],
+        reference: order?.number ?? 'Online order',
+        prefix: 'late',
+      },
+      (session, posHold) => paySucceeded(payment, session, true, posHold),
+      (outcome) => outcome === 'SUCCEEDED_LATE',
+    );
   } catch (err) {
     if (!(err instanceof AppError) || !STOCK_GONE.has(err.code)) throw err;
     // Paid after the hold ran out, and the stock is gone: the money must go back.
@@ -404,6 +420,7 @@ async function paySucceeded(
   payment: PaymentRecord,
   session: ClientSession,
   reserveAgain: boolean,
+  posHold: PosHoldAnswer | null = null,
 ): Promise<SettleOutcome> {
   const now = new Date();
   const settled = await moveAttempt(payment, PaymentAttemptStatus.SUCCEEDED, session, {
@@ -419,13 +436,18 @@ async function paySucceeded(
       { $set: { refundDue: true, note: why } },
       { session },
     );
+    // The order takes this money only when it holds none it keeps: an order already paid (or part
+    // paid) or already refunded is left as it is, and this payment is refunded on its own.
     if (order.paymentStatus === PaymentStatus.REFUND_DUE) {
       await OrderModel.updateOne(
         { _id: order._id },
         { $inc: { amountPaid: payment.amount }, $set: { refundDueAt: now } },
         { session },
       );
-    } else if (order.paymentStatus !== PaymentStatus.PAID) {
+    } else if (
+      order.paymentStatus === PaymentStatus.UNPAID ||
+      order.paymentStatus === PaymentStatus.PENDING
+    ) {
       await movePaymentStatus(order._id, PaymentStatus.REFUND_DUE, session, {
         refundDueAt: now,
         amountPaid: order.amountPaid + payment.amount,
@@ -443,8 +465,15 @@ async function paySucceeded(
     return 'REFUND_DUE';
   };
 
-  // Paid twice (another attempt already paid the order): this money goes back.
-  if (order.paymentStatus === PaymentStatus.PAID) return refundDue('ALREADY_PAID');
+  // Paid twice (another attempt already paid the order, or its deposit): this money goes back.
+  if (
+    order.paymentStatus === PaymentStatus.PAID ||
+    order.paymentStatus === PaymentStatus.PARTIALLY_PAID
+  ) {
+    return refundDue('ALREADY_PAID');
+  }
+  // The order's money was already given back (e.g. cancelled and refunded): this goes back too.
+  if (order.paymentStatus === PaymentStatus.REFUNDED) return refundDue('ORDER_REFUNDED');
 
   // A deposit leaves the balance for the handover: PARTIALLY_PAID.
   const amountPaid = order.amountPaid + payment.amount;
@@ -468,6 +497,7 @@ async function paySucceeded(
       {
         lines: order.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
         reference: `${ORDER_REFERENCE_PREFIX}${order._id.toHexString()}`,
+        posHold,
       },
       session,
     );
@@ -608,24 +638,19 @@ export async function checkPendingPayments(
  */
 export async function paymentIssues(rawArgs: unknown = {}): Promise<Connection<PaymentRecord>> {
   const args = parseInput(zPageArgs, rawArgs);
-  const rows = await PaymentModel.find({ refundDue: true, ...afterCursorFilter(args.after) })
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<PaymentRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(PaymentModel, { refundDue: true }, args);
 }
 
 /** Orders whose money must be given back (Feature 12 records the refund). Newest first. */
 export async function refundDueOrders(rawArgs: unknown = {}): Promise<Connection<OrderRecord>> {
   const args = parseInput(zPageArgs, rawArgs);
-  const rows = await OrderModel.find({
-    paymentStatus: PaymentStatus.REFUND_DUE,
-    ...afterCursorFilter(args.after),
-  })
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<OrderRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(
+    OrderModel,
+    {
+      paymentStatus: PaymentStatus.REFUND_DUE,
+    },
+    args,
+  );
 }
 
 /** Whether the buyer may (re)start the payment now (storefront button). */
@@ -744,14 +769,18 @@ export async function recordOrderPayment(
   });
 }
 
-const RefundInput = z
+/** How money was given back: the same for an order refund and a single payment's refund. */
+const PaymentRefundInput = z
   .object({
-    amount: z.number().int().min(1).max(100_000_000),
     method: z.enum(Object.values(RefundMethod) as [RefundMethod]),
     reference: zReference,
     note: z.string().trim().min(1).max(500).nullish(),
   })
   .strict();
+
+const RefundInput = PaymentRefundInput.extend({
+  amount: z.number().int().min(1).max(100_000_000),
+}).strict();
 
 /**
  * OWNER records money given back for a REFUND_DUE order (cancelled, returned, or paid after the
@@ -848,14 +877,6 @@ export async function recordOrderRefund(
 
 /** Attempt notes whose money is part of the order's REFUND_DUE (refunded with the order). */
 const ORDER_REFUND_NOTES = ['EXPIRED_NO_STOCK', 'ORDER_CLOSED'];
-
-const PaymentRefundInput = z
-  .object({
-    method: z.enum(Object.values(RefundMethod) as [RefundMethod]),
-    reference: zReference,
-    note: z.string().trim().min(1).max(500).nullish(),
-  })
-  .strict();
 
 /**
  * OWNER records giving back money that never counted for the order: a second payment for a paid

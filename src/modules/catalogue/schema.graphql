@@ -55,9 +55,21 @@ type Category {
   sortOrder: Int!
   "Always true on the storefront; staff also see inactive ones."
   active: Boolean!
+  "A short line for the category tile and page header."
+  description: LocalizedText
+  "WebP, up to 1200 px."
+  imageUrl: String
+  "WebP, up to 400 px."
+  imageThumbnailUrl: String
+  "Send it again in updateCategory to keep the image."
+  imageUploadId: ID @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  "A POS category: its name and on/off come from the POS (POS_MANAGED here); picture, description, slug and order are set here."
+  fromPos: Boolean! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
 }
 
 type ProductPhoto {
+  "The photo's upload: send it again in setColourPhotos to keep, reorder or remove photos."
+  uploadId: ID! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
   "WebP, up to 1600 px."
   url: String!
   "WebP, up to 400 px."
@@ -112,8 +124,10 @@ type Product {
   "Only colours with a variant on sale."
   colours: [ProductColour!]!
   sizes: [ShirtSize!]!
-  "At least one size in stock."
+  "At least one size in stock. False when not on sale."
   inStock: Boolean!
+  "False: not available now (off sale in the shop). Shown, but it cannot be bought."
+  onSale: Boolean!
   "Only variants on sale."
   variants: [ProductVariant!]!
 }
@@ -146,6 +160,8 @@ input ProductFilter {
 "A variant as staff see it."
 type CatalogueVariant {
   id: ID!
+  "The product it belongs to (e.g. to name and open it from the low-stock list)."
+  product: CatalogueProduct!
   sku: String!
   size: ShirtSize!
   colourId: ID!
@@ -159,7 +175,9 @@ type CatalogueVariant {
   priceOverride: Int
   compareAtPriceOverride: Int
   costOverride: Int @staff(roles: [OWNER, MANAGER])
-  "On the shelf for online sales."
+  "The POS SKU it sells (for a printed design, the plain shirt's). Null when not from the POS."
+  posSku: String
+  "On the shelf: the POS's stock when it comes from the POS."
   onHand: Int!
   "Held for orders."
   reserved: Int!
@@ -173,6 +191,20 @@ type CatalogueVariant {
   updatedAt: DateTime!
 }
 
+"Where a product comes from in the POS. Name, price, cost, sizes, colours and stock are changed there."
+type PosProductLink {
+  "e.g. RN1"
+  code: String!
+  "e.g. ROUND_NECK, OVERSIZED"
+  type: String!
+  "The POS name (the product's name in both languages)."
+  name: String!
+  "False: switched off (or unpriced) in the POS, so off sale here too."
+  onSale: Boolean!
+  "The last time the sync read it."
+  syncedAt: DateTime!
+}
+
 "A product as staff see it, in any status."
 type CatalogueProduct {
   id: ID!
@@ -181,8 +213,19 @@ type CatalogueProduct {
   previousSlugs: [String!]!
   name: LocalizedText!
   description: LocalizedText
-  category: Category!
+  "Null for a product the POS sync made that is not placed in a category yet (it cannot be published)."
+  category: Category
   status: ProductStatus!
+  "Set when it comes from the POS: name, price, cost, sizes, colours and stock are changed there (POS_MANAGED here)."
+  pos: PosProductLink
+  "A printed-on-demand design: the plain POS shirt it is printed on (its sizes, colours and stock)."
+  printBase: CatalogueProduct
+  "A printed design's price is its plain shirt's POS price + this (TZS)."
+  printFee: Int
+  "True while the POS has it off sale (or its plain shirt): the storefront shows it as not available."
+  posOffSale: Boolean!
+  "A POS product: its category is the online one of its POS category (POS_MANAGED here)."
+  categoryFromPos: Boolean!
   "Default prices for the variants, in whole TZS."
   price: Int!
   compareAtPrice: Int
@@ -214,6 +257,9 @@ input CreateCategoryInput {
   "Made from the English name when left out."
   slug: String
   sortOrder: Int
+  description: LocalizedTextInput
+  "A READY CATEGORY_IMAGE upload (requestImageUpload, then completeImageUpload)."
+  imageUploadId: ID
 }
 
 input UpdateCategoryInput {
@@ -222,6 +268,10 @@ input UpdateCategoryInput {
   sortOrder: Int
   "Inactive categories and their products are hidden from the storefront."
   active: Boolean
+  "Null removes it."
+  description: LocalizedTextInput
+  "A READY CATEGORY_IMAGE upload; null removes the image."
+  imageUploadId: ID
 }
 
 input CreateProductInput {
@@ -237,7 +287,28 @@ input CreateProductInput {
   cost: Int
 }
 
-"Leave a field out to keep it. Null clears description, compareAtPrice or cost."
+"""
+A printed-on-demand design, printed on a plain POS shirt when ordered: it has the shirt's sizes, colours
+and stock, and costs the shirt's POS price + printFee.
+"""
+input CreatePrintedProductInput {
+  "The plain POS shirt (a product with `pos`)."
+  baseProductId: ID!
+  name: LocalizedTextInput!
+  description: LocalizedTextInput
+  categoryId: ID
+  "Made from the English name when left out."
+  slug: String
+  "TZS added to the shirt's price."
+  printFee: Int!
+  "Must be more than the price."
+  compareAtPrice: Int
+}
+
+"""
+Leave a field out to keep it. Null clears description, compareAtPrice or cost. For a product from the POS,
+name, price and cost are POS_MANAGED; for a printed design, price and cost are (change printFee).
+"""
 input UpdateProductInput {
   name: LocalizedTextInput
   description: LocalizedTextInput
@@ -247,6 +318,8 @@ input UpdateProductInput {
   price: Int
   compareAtPrice: Int
   cost: Int
+  "Printed designs only: TZS added to the plain shirt's price."
+  printFee: Int
 }
 
 input ProductColourInput {
@@ -309,15 +382,34 @@ extend type Query {
   catalogueProduct(id: ID!): CatalogueProduct! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
 }
 
+type PublishReadySkip {
+  product: CatalogueProduct!
+  "What it lacks: activeCategory, activeVariant, photo, posOnSale."
+  missing: [String!]!
+}
+
+type PublishReadyResult {
+  published: Int!
+  "Drafts that cannot be published yet."
+  skipped: [PublishReadySkip!]!
+}
+
 extend type Mutation {
+  "POS_MANAGED while the POS is connected: categories come from it."
   createCategory(input: CreateCategoryInput!): Category! @staff(roles: [MANAGER])
+  "For a POS category (fromPos), name and active are POS_MANAGED when changed."
   updateCategory(id: ID!, input: UpdateCategoryInput!): Category! @staff(roles: [MANAGER])
 
-  "Starts as DRAFT."
+  "Starts as DRAFT. POS_MANAGED when the POS is connected: products come from it."
   createProduct(input: CreateProductInput!): CatalogueProduct! @staff(roles: [MANAGER])
+  "A printed-on-demand design on a plain POS shirt. Starts as DRAFT."
+  createPrintedProduct(input: CreatePrintedProductInput!): CatalogueProduct!
+    @staff(roles: [MANAGER])
   updateProduct(id: ID!, input: UpdateProductInput!): CatalogueProduct! @staff(roles: [MANAGER])
   "PUBLISHED needs an active category, an active variant and a photo (PRODUCT_INCOMPLETE)."
   setProductStatus(id: ID!, status: ProductStatus!): CatalogueProduct! @staff(roles: [MANAGER])
+  "Publishes every draft that is complete (as setProductStatus checks), each audited; lists the drafts left."
+  publishReadyProducts: PublishReadyResult! @staff(roles: [MANAGER])
 
   addProductColour(productId: ID!, input: ProductColourInput!): CatalogueProduct!
     @staff(roles: [MANAGER])

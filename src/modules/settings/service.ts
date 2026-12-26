@@ -11,7 +11,7 @@ import {
   zObjectId,
   zSocialHandle,
 } from '../../shared/schemas.js';
-import { attachUpload, detachUpload, variantKey } from '../uploads/service.js';
+import { imageColumns, replaceImage } from '../uploads/service.js';
 import { UploadPurpose } from '../uploads/rules.js';
 import { recordChange, type Actor } from '../audit/service.js';
 import {
@@ -100,22 +100,16 @@ async function applyLogo(
   set: Record<string, unknown>,
   session: ClientSession,
 ): Promise<void> {
-  if (logoUploadId === null) {
-    Object.assign(set, { logoUploadId: null, logoKey: null, logoThumbnailKey: null });
-  } else {
-    const upload = await attachUpload(
-      { uploadId: logoUploadId, purpose: UploadPurpose.SHOP_LOGO, owner: LOGO_OWNER },
-      session,
-    );
-    Object.assign(set, {
-      logoUploadId: upload._id,
-      logoKey: variantKey(upload, 'large'),
-      logoThumbnailKey: variantKey(upload, 'thumb'),
-    });
-  }
-  if (before.logoUploadId && before.logoUploadId.toString() !== logoUploadId) {
-    await detachUpload(before.logoUploadId, session);
-  }
+  const logo = await replaceImage(
+    {
+      uploadId: logoUploadId,
+      purpose: UploadPurpose.SHOP_LOGO,
+      owner: LOGO_OWNER,
+      previous: before.logoUploadId,
+    },
+    session,
+  );
+  Object.assign(set, imageColumns('logo', logo));
 }
 
 /** OWNER changes settings. The change and its audit entry are saved in one transaction. */

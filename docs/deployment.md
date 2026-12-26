@@ -47,6 +47,7 @@ never from a file in the repo. In production:
 | `MONGODB_URI`                      | The replica set URI with the app's own user (see "Database user"). Atlas: the `mongodb+srv://` string.                                                                                                           |
 | `JWT_ACCESS_SECRET`, `OTP_SECRET`  | New random values, 48+ characters each, different from every other environment: `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`.                                                |
 | `SETUP_TOKEN`                      | Required. A random 32+ character value. The first OWNER signs up once with it; the sign-up then closes for good.                                                                                                 |
+| `POS_API_URL`, `POS_API_KEY`       | Required. The POS API's https address (no `/graphql`) and its `ONLINE_SHOP_API_KEY`. Products, prices, cost and stock come from the POS every 30 seconds.                                                        |
 | `CORS_ORIGINS`                     | Required. The exact https origins of the storefront and the dashboard, comma-separated, e.g. `https://pimpmytshirt.co.tz,https://admin.pimpmytshirt.co.tz`. No paths, no trailing slash.                         |
 | `TRUST_PROXY`                      | The number of proxies in front of the app: `1` behind one load balancer or Caddy/nginx, `2` behind Cloudflare plus a load balancer. Never more than you really have, or buyers can fake their IP in rate limits. |
 | `COOKIE_SAMESITE`, `COOKIE_SECURE` | `none` and `true` (the defaults) when the dashboard and the API are on different sites.                                                                                                                          |
@@ -173,7 +174,7 @@ On Atlas, create the same custom role under Database Access, Custom Roles.
 1. The real SMS gateway, payment gateway and Resend adapters are in, and their production keys are set.
 2. MongoDB replica set ready, app user created, backups scheduled (see the backup guide).
 3. R2 buckets, custom domain and CORS rules set.
-4. `CORS_ORIGINS`, `TRUST_PROXY`, `SETUP_TOKEN` and new random secrets set.
+4. `CORS_ORIGINS`, `TRUST_PROXY`, `SETUP_TOKEN`, `POS_API_URL` / `POS_API_KEY` and new random secrets set.
 5. Deploy and check that `/health` answers 200 over HTTPS.
 6. Sign up the first OWNER from the dashboard with the setup token, then set up the shop settings,
    delivery zones and catalogue.

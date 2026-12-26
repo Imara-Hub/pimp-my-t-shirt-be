@@ -97,7 +97,7 @@ describe('done when: drafts are invisible to the public', () => {
     expect(await catalogue.getPublicProduct(live.product.slug)).toBeNull();
     expect(await catalogue.listCategories({ includeInactive: false })).toEqual([]);
     expect(
-      await allPublic({ filter: { categoryId: live.product.categoryId.toHexString() } }),
+      await allPublic({ filter: { categoryId: live.product.categoryId!.toHexString() } }),
     ).toEqual([]);
   });
 
@@ -166,7 +166,7 @@ describe('done when: slugs are unique', () => {
     });
     expect(res.body.data?.product?.slug).toBe('summer-tee-2027');
 
-    const cat = product.categoryId.toHexString();
+    const cat = product.categoryId!.toHexString();
     await expect(
       catalogue.createProduct(actor, {
         name: text('X'),
@@ -729,6 +729,37 @@ describe('photos', () => {
     ).rejects.toMatchObject({ code: 'UPLOAD_NOT_USABLE' });
   });
 
+  it('staff see each photo upload id and can reorder or remove photos with it; the public cannot read it', async () => {
+    const a = await buildProduct();
+    const second = await readyPhoto();
+    const first = a.product.colours[0]!.photos[0]!.uploadId.toHexString();
+    await catalogue.setColourPhotos(actor, a.product._id, a.colourId, [first, second]);
+
+    const token = (await loginAs(app, manager.email)).accessToken;
+    const STAFF = `query S($id: ID!) { catalogueProduct(id: $id) { colours { photos { uploadId } } } }`;
+    const read = async () =>
+      (
+        await gql<{ catalogueProduct: { colours: { photos: { uploadId: string }[] }[] } }>(
+          app,
+          STAFF,
+          { id: a.product._id.toHexString() },
+          { token },
+        )
+      ).body.data!.catalogueProduct.colours[0]!.photos.map((p) => p.uploadId);
+    expect(await read()).toEqual([first, second]);
+
+    // Sent back reordered, then without the first: kept, reordered, removed.
+    await catalogue.setColourPhotos(actor, a.product._id, a.colourId, [second, first]);
+    expect(await read()).toEqual([second, first]);
+    await catalogue.setColourPhotos(actor, a.product._id, a.colourId, [second]);
+    expect(await read()).toEqual([second]);
+    expect((await UploadModel.findById(first).lean())!.attachedAt).toBeNull();
+
+    const PUBLIC = `query P($slug: String!) { product(slug: $slug) { colours { photos { uploadId } } } }`;
+    const res = await gql(app, PUBLIC, { slug: a.product.slug });
+    expect(errorCode(res)).toBe('UNAUTHENTICATED');
+  });
+
   it('at most 10 photos, no duplicates', async () => {
     const a = await buildProduct();
     const id = await readyPhoto();
@@ -763,3 +794,74 @@ describe('photos', () => {
 });
 
 const names = (rows: ProductRecord[]) => rows.map((p) => p.name.en);
+
+describe('category image and description (shop content)', () => {
+  const CATEGORIES = `{ categories { id description { sw en } imageUrl imageThumbnailUrl } }`;
+
+  it('a category shows its image and description on the storefront', async () => {
+    const image = await readyPhoto('CATEGORY_IMAGE');
+    const cat = await catalogue.createCategory(actor, {
+      name: text('Hoodies'),
+      description: text('Warm and soft'),
+      imageUploadId: image,
+    });
+    const res = await gql<{ categories: Record<string, unknown>[] }>(app, CATEGORIES);
+    expect(res.body.errors).toBeUndefined();
+    const shown = res.body.data!.categories.find((c) => c.id === cat._id.toHexString())!;
+    expect(shown.description).toEqual(text('Warm and soft'));
+    expect(shown.imageUrl).toMatch(/categories|products/);
+    expect(shown.imageThumbnailUrl).toMatch(/thumb\.webp$/);
+    expect(await UploadModel.findById(image).lean()).toMatchObject({
+      attachedTo: { type: 'Category', id: cat._id.toHexString() },
+    });
+  });
+
+  it('the upload id is for staff only', async () => {
+    await catalogue.createCategory(actor, {
+      name: text('Caps'),
+      imageUploadId: await readyPhoto('CATEGORY_IMAGE'),
+    });
+    const res = await gql(app, '{ categories { imageUploadId } }');
+    expect(errorCode(res)).toBe('UNAUTHENTICATED');
+  });
+
+  it('replacing the image frees the old one; null removes it', async () => {
+    const first = await readyPhoto('CATEGORY_IMAGE');
+    const second = await readyPhoto('CATEGORY_IMAGE');
+    const cat = await catalogue.createCategory(actor, { name: text('Kids'), imageUploadId: first });
+    const changed = await catalogue.updateCategory(actor, cat._id, { imageUploadId: second });
+    expect(changed.imageUploadId?.toHexString()).toBe(second);
+    expect(await UploadModel.findById(first).lean()).toMatchObject({ attachedTo: null });
+    const removed = await catalogue.updateCategory(actor, cat._id, {
+      imageUploadId: null,
+      description: null,
+    });
+    expect(removed).toMatchObject({ imageUploadId: null, imageKey: null, description: null });
+    expect(await UploadModel.findById(second).lean()).toMatchObject({ attachedTo: null });
+  });
+
+  it('a product photo cannot be used as a category image, nor one image for two categories', async () => {
+    const photo = await readyPhoto();
+    await expect(
+      catalogue.createCategory(actor, { name: text('Bad'), imageUploadId: photo }),
+    ).rejects.toMatchObject({ code: 'UPLOAD_NOT_USABLE' });
+    const image = await readyPhoto('CATEGORY_IMAGE');
+    await catalogue.createCategory(actor, { name: text('One'), imageUploadId: image });
+    await expect(
+      catalogue.createCategory(actor, { name: text('Two'), imageUploadId: image }),
+    ).rejects.toMatchObject({ code: 'UPLOAD_NOT_USABLE' });
+    // The refused category was not created (its transaction rolled back).
+    expect(await CategoryModel.countDocuments({ 'name.en': 'Two' })).toBe(0);
+  });
+
+  it('an image change is audited', async () => {
+    const cat = await catalogue.createCategory(actor, { name: text('Audited') });
+    await catalogue.updateCategory(actor, cat._id, {
+      imageUploadId: await readyPhoto('CATEGORY_IMAGE'),
+    });
+    const entry = await AuditEntryModel.findOne({ action: 'category.update' }).lean();
+    expect(Object.keys(entry!.after as object)).toEqual(
+      expect.arrayContaining(['imageUploadId', 'imageKey']),
+    );
+  });
+});

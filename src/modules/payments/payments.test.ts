@@ -13,6 +13,7 @@ import * as cart from '../cart/service.js';
 import { VariantModel, type VariantRecord } from '../catalogue/model.js';
 import * as delivery from '../delivery/service.js';
 import { OrderModel, type OrderRecord } from '../orders/model.js';
+import * as processing from '../orders/processing.js';
 import * as orders from '../orders/service.js';
 import { StaffModel } from '../staff/model.js';
 import { ReservationModel, StockMovementModel } from '../stock/model.js';
@@ -525,6 +526,69 @@ describe('retryOrderPayment', () => {
       refundDue: true,
       note: 'ALREADY_PAID',
     });
+  });
+
+  /** The first prompt goes unanswered and is replaced; returns [old, new] attempts. */
+  async function supersededPrompt(order: OrderRecord) {
+    const first = await latest(order._id);
+    await PaymentModel.collection.updateOne(
+      { _id: first._id },
+      { $set: { createdAt: new Date(Date.now() - 5 * 60_000) } },
+    );
+    await payments.retryOrderPayment({ publicCode: order.publicCode, phone: PHONE }, meta);
+    return attempts(order._id);
+  }
+
+  it('a late old prompt on a part-paid order (deposit) is refunded alone; the order goes on (review fix)', async () => {
+    const { order } = await onlineOrder();
+    // A deposit order (custom orders): the next prompt asks for 15 000 of the 30 000.
+    await OrderModel.collection.updateOne({ _id: order._id }, { $set: { onlineAmount: 15_000 } });
+    const [old, deposit] = await supersededPrompt(order);
+    expect(deposit!.amount).toBe(15_000);
+    await postWebhook(await gateway.simulate(deposit!.providerReference!, 'SUCCEEDED'));
+    expect((await reload(order._id)).paymentStatus).toBe(PaymentStatus.PARTIALLY_PAID);
+
+    const late = await postWebhook(await gateway.simulate(old!.providerReference!, 'SUCCEEDED'));
+    expect(late.body.outcome).toBe('REFUND_DUE');
+    const after = await reload(order._id);
+    expect([after.status, after.paymentStatus, after.amountPaid]).toEqual([
+      OrderStatus.CONFIRMED,
+      PaymentStatus.PARTIALLY_PAID,
+      15_000,
+    ]);
+    expect(await PaymentModel.findById(old!._id).lean()).toMatchObject({
+      refundDue: true,
+      note: 'ALREADY_PAID',
+    });
+  });
+
+  it('a late old prompt after the order was refunded is flagged, not an error (review fix)', async () => {
+    const { order } = await onlineOrder();
+    const [old, current] = await supersededPrompt(order);
+    await postWebhook(await gateway.simulate(current!.providerReference!, 'SUCCEEDED'));
+    await processing.cancelOrder(actor, order._id, 'Buyer changed their mind');
+    await payments.recordOrderRefund(actor, order._id, {
+      amount: 30_000,
+      method: 'MOBILE_MONEY',
+      reference: 'RF-123',
+    });
+    expect((await reload(order._id)).paymentStatus).toBe(PaymentStatus.REFUNDED);
+
+    const late = await postWebhook(await gateway.simulate(old!.providerReference!, 'SUCCEEDED'));
+    expect(late.status).toBe(200);
+    expect(late.body.outcome).toBe('REFUND_DUE');
+    const after = await reload(order._id);
+    expect([after.paymentStatus, after.amountPaid]).toEqual([PaymentStatus.REFUNDED, 30_000]);
+    expect(await PaymentModel.findById(old!._id).lean()).toMatchObject({
+      refundDue: true,
+      note: 'ORDER_REFUNDED',
+    });
+    // Refunded on its own, like money paid twice.
+    const refunded = await payments.recordPaymentRefund(actor, old!._id, {
+      method: 'MOBILE_MONEY',
+      reference: 'RF-124',
+    });
+    expect(refunded.refundDue).toBe(false);
   });
 
   it('is rate-limited per IP', async () => {

@@ -36,7 +36,10 @@ export function securityHeaders(options: {
  * CORS for /graphql: only the listed origins (the storefront and the dashboard) get CORS headers,
  * with credentials (the refresh cookie). A preflight from any other origin is refused.
  */
-export function corsAllowlist(origins: readonly string[]): RequestHandler {
+export function corsAllowlist(
+  origins: readonly string[],
+  methods: readonly string[] = ['GET', 'POST', 'OPTIONS'],
+): RequestHandler {
   const allowed = new Set(origins);
   return (req, res, next) => {
     const origin = req.get('origin');
@@ -49,7 +52,7 @@ export function corsAllowlist(origins: readonly string[]): RequestHandler {
     }
     if (req.method === 'OPTIONS') {
       if (!ok) return void res.status(403).end();
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', methods.join(', '));
       res.setHeader('Access-Control-Allow-Headers', CORS_ALLOWED_HEADERS.join(', '));
       res.setHeader('Access-Control-Max-Age', String(CORS_MAX_AGE_SECONDS));
       return void res.status(204).end();

@@ -475,4 +475,22 @@ describe('GraphQL', () => {
     });
     expect(JSON.stringify(res.body)).not.toMatch(/maxUses|uses/);
   });
+
+  it('a code that stops working comes back over GraphQL as an issue, not an error', async () => {
+    const d = await newCode();
+    const token = await cartWith(1, 'SAVE10');
+    await discounts.updateDiscount(manager, d._id, { active: false });
+    const res = await gql<{ quoteCart: unknown }>(
+      app,
+      `query Q($token: String!) { quoteCart(token: $token) {
+        discount readyForCheckout issues { code variantId discountRefusal } } }`,
+      { token },
+    );
+    expect(res.body.errors).toBeUndefined();
+    expect(res.body.data?.quoteCart).toEqual({
+      discount: 0,
+      readyForCheckout: false,
+      issues: [{ code: 'DISCOUNT_UNAVAILABLE', variantId: null, discountRefusal: 'INACTIVE' }],
+    });
+  });
 });

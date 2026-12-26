@@ -1,0 +1,43 @@
+"How the link to the shop's POS is doing. Products, prices and stock come from the POS every 30 seconds."
+type PosSyncStatus {
+  "False: POS_API_URL is not set, so the catalogue is managed here by hand."
+  connected: Boolean!
+  "The last good read of the POS."
+  lastSyncedAt: DateTime
+  lastAttemptAt: DateTime
+  "Why the last read failed; null after a good one. The shop keeps its last copy meanwhile."
+  lastError: String
+  "Online products that come from the POS."
+  linkedProducts: Int!
+  "Steps of online orders (confirm, sell, release, return) waiting to reach the POS."
+  pendingCalls: Int!
+  "Steps the POS refused (e.g. a hold that ran out after the till sold its shirts): check the stock in the POS."
+  failedCalls: Int!
+}
+
+type PosSyncResult {
+  "POS products and variants read (changed ones only, except on the first read)."
+  products: Int!
+  variants: Int!
+  "New POS products made here, as drafts."
+  created: Int!
+  "POS products not made yet because they have no price in the POS."
+  skipped: Int!
+  "Products that could not be updated; they are read again next time."
+  failed: Int!
+}
+
+type PosSyncNow {
+  "Null when another server was syncing at that moment."
+  result: PosSyncResult
+  status: PosSyncStatus!
+}
+
+extend type Query {
+  posSyncStatus: PosSyncStatus! @staff(roles: [MANAGER])
+}
+
+extend type Mutation {
+  "Reads the POS now instead of waiting for the next sync. POS_UNAVAILABLE (details.reason) if it cannot."
+  syncFromPos: PosSyncNow! @staff(roles: [MANAGER])
+}

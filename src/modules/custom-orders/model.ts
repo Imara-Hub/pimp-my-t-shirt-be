@@ -8,7 +8,7 @@ import {
 } from '../../shared/custom-orders.js';
 import type { DeliveryMethod } from '../../shared/delivery.js';
 import { SIZES, type Size } from '../../shared/catalogue.js';
-import type { DeliveryAddress } from '../orders/model.js';
+import { orderCustomerSchema, statusChangeSchema, type DeliveryAddress } from '../orders/model.js';
 import { localizedTextSchema, type LocalizedText } from '../../shared/localized.js';
 
 export interface CustomSizeRecord {
@@ -145,14 +145,7 @@ const customOrderSchema = new Schema<CustomOrderRecord>(
     status: { type: String, enum: Object.values(CustomOrderStatus), required: true },
     language: { type: String, enum: ['sw', 'en'], required: true },
     customer: {
-      type: new Schema(
-        {
-          name: { type: String, required: true },
-          phone: { type: String, required: true },
-          email: { type: String, default: null },
-        },
-        { _id: false },
-      ),
+      type: orderCustomerSchema,
       required: true,
     },
     productId: { type: Schema.Types.ObjectId, required: true },
@@ -171,20 +164,7 @@ const customOrderSchema = new Schema<CustomOrderRecord>(
     cancelReason: { type: String, default: null },
     paymentStatus: { type: String, enum: Object.values(CustomPaymentStatus), required: true },
     orderId: { type: Schema.Types.ObjectId, default: null },
-    statusHistory: {
-      type: [
-        new Schema(
-          {
-            from: { type: String, default: null },
-            to: { type: String, required: true },
-            at: { type: Date, required: true },
-            by: { type: String, required: true },
-          },
-          { _id: false },
-        ),
-      ],
-      default: [],
-    },
+    statusHistory: { type: [statusChangeSchema], default: [] },
   },
   { timestamps: true, versionKey: false },
 );

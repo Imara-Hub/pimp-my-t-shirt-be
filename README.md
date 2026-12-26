@@ -16,8 +16,9 @@ features are tracked in `PROGRESS.md`.
 yarn install          # also generates GraphQL resolver types
 cp .env.example .env  # your local settings; yarn dev reads .env (not committed)
 yarn db:up            # MongoDB 8 (replica set, localhost:27017) and S3 storage (SeaweedFS, localhost:8333)
-yarn storage:init     # once: creates the two local buckets
+yarn storage:init     # creates the two local buckets and lets CORS_ORIGINS upload to them (rerun after changing CORS_ORIGINS)
 yarn seed:owner       # optional: creates the first OWNER from SEED_OWNER_* (or sign up once instead)
+yarn seed:demo        # optional: a big demo shop to look around and test with (see "Demo data")
 yarn dev              # http://localhost:4000 (GraphQL at /graphql, GraphiQL in development)
 ```
 
@@ -28,20 +29,21 @@ otherwise. `yarn db:down` stops the database and keeps its data in the `mongo-da
 
 ## Scripts
 
-| Script                              | What it does                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------- |
-| `yarn dev`                          | Runs the server with reload, using `.env`                                 |
-| `yarn build` / `yarn start`         | Compiles to `dist/` / runs the compiled server                            |
-| `yarn codegen`                      | Regenerates `src/graphql/generated/` from the `.graphql` files            |
-| `yarn typecheck`                    | Codegen + TypeScript check                                                |
-| `yarn lint` / `yarn lint:fix`       | ESLint (type-aware)                                                       |
-| `yarn format` / `yarn format:check` | Prettier                                                                  |
-| `yarn test`                         | Vitest, with an in-memory MongoDB replica set (no Docker needed)          |
-| `yarn test:api`                     | Runs the Postman collection with Newman against a real server (see below) |
-| `yarn test:s3`                      | Checks the S3 adapter against the local SeaweedFS (needs `yarn db:up`)    |
-| `yarn test:load`                    | Load test of the TikTok live checkout (see Security and deployment)       |
-| `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB and storage containers                   |
-| `yarn storage:init`                 | Creates the buckets named in `.env` if they are missing                   |
+| Script                              | What it does                                                                                       |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `yarn dev`                          | Runs the server with reload, using `.env`                                                          |
+| `yarn build` / `yarn start`         | Compiles to `dist/` / runs the compiled server                                                     |
+| `yarn codegen`                      | Regenerates `src/graphql/generated/` from the `.graphql` files                                     |
+| `yarn typecheck`                    | Codegen + TypeScript check                                                                         |
+| `yarn lint` / `yarn lint:fix`       | ESLint (type-aware)                                                                                |
+| `yarn format` / `yarn format:check` | Prettier                                                                                           |
+| `yarn test`                         | Vitest, with an in-memory MongoDB replica set (no Docker needed)                                   |
+| `yarn test:api`                     | Runs the Postman collection with Newman against a real server (see below)                          |
+| `yarn test:s3`                      | Checks the S3 adapter against the local SeaweedFS (needs `yarn db:up`)                             |
+| `yarn test:load`                    | Load test of the TikTok live checkout (see Security and deployment)                                |
+| `yarn db:up` / `yarn db:down`       | Starts / stops the local MongoDB and storage containers                                            |
+| `yarn storage:init`                 | Creates the buckets named in `.env` if they are missing and sets their CORS rules (`CORS_ORIGINS`) |
+| `yarn seed:demo`                    | Fills the local database with a big demo shop (see Demo data); `--reset` replaces an earlier one   |
 
 ## Environment variables
 
@@ -409,6 +411,36 @@ in Africa/Dar_es_Salaam, at most 366 days; an order belongs to the day it was pl
   [docs/backup-and-restore.md](docs/backup-and-restore.md).
 - **Load test:** `yarn test:load` runs many buyers through the live checkout over HTTP
   (`LOAD_BUYERS`, `LOAD_CONCURRENCY`, `LOAD_LIMIT`) and checks that nobody gets past the live limit.
+
+### Demo data
+
+`yarn seed:demo` fills the **local** development database with a shop to look around and test with,
+made through the real services (so stock, money, the audit log and order history all agree):
+
+- shop settings and logo, 9 delivery zones (one paused), 6 categories with pictures (one switched off);
+- 50 products: plain, printed (12 DTF designs), oversized, long sleeve and kids, 2 to 8 colours each,
+  every size, about 850 variants with stock (a few low or sold out), plus drafts and archived ones;
+- t-shirt photos drawn by the script (front, and back for printed ones), banners for computer and
+  phone, category tiles and info page pictures: no downloaded images;
+- 5 home banners (one scheduled, one off), 4 featured sections, all 7 info pages (Terms a draft);
+- 5 discount codes (one ended, one off);
+- about 1 500 web orders over the last 120 days, busier at weekends and growing: paid online, paid at
+  delivery or pickup in cash or mobile money, cancelled, refunded, returned and restocked, delivery
+  failed, expired, and today's orders still in progress or waiting;
+- 6 past TikTok live sessions (about 200 orders) with their visits, one scheduled, one draft;
+- about 45 custom DTF orders at every step (submitted, quoted, changes asked, approved, deposit
+  paid, printing, printed, delivered, rejected, cancelled), with designs and previews.
+
+Options: `--orders=1500 --days=120 --custom=45 --seed=2026`. The same `--seed` gives the same shop.
+It takes about 25 minutes (each order goes through cart, checkout, payment and staff steps).
+
+Safety: refused in production, for a database not on this computer, and unless SMS, email and
+payments are the development ones. Every message it queues is marked as sent, so nothing is ever sent.
+A database that already has shop data needs `--reset`, which deletes the shop data and its stored
+files but keeps staff accounts, logins and the audit log. It needs an OWNER (sign up first). With
+`SEED_DEMO_STAFF_PASSWORD` in `.env` it also makes `manager@example.com`, `orders@example.com` and
+`print@example.com` with that password; without it the owner does every staff step. Buyer names and
+phone numbers are made up (`@example.com` emails).
 
 ### Conventions
 

@@ -306,14 +306,20 @@ export async function setCartDiscount(
   return reload(cart._id);
 }
 
-/** The items a discount sees: all of them, and those it may lower (live prices only if allowed). */
-async function discountItems(cart: CartRecord, session?: ClientSession) {
+/** The cart's lines priced now, with the live offer they were priced with (if any). */
+async function pricedLines(cart: CartRecord, session?: ClientSession) {
   const views = await loadSaleViews(
     cart.lines.map((l) => l.variantId),
     session,
   );
   const offer = await offerOf(cart, session);
   const lines = cart.lines.map((l) => quoteLine(l, views.get(l.variantId.toHexString()), offer));
+  return { lines, offer };
+}
+
+/** The items a discount sees: all of them, and those it may lower (live prices only if allowed). */
+async function discountItems(cart: CartRecord, session?: ClientSession) {
+  const { lines, offer } = await pricedLines(cart, session);
   return itemsFor(lines, offer);
 }
 
@@ -478,12 +484,7 @@ export async function quoteCartRecord(
   cart: CartRecord,
   session?: ClientSession,
 ): Promise<CartQuote> {
-  const views = await loadSaleViews(
-    cart.lines.map((l) => l.variantId),
-    session,
-  );
-  const offer = await offerOf(cart, session);
-  const lines = cart.lines.map((l) => quoteLine(l, views.get(l.variantId.toHexString()), offer));
+  const { lines, offer } = await pricedLines(cart, session);
   liveIssues(lines, offer);
   const anyLive = lines.some((l) => l.live);
   const subtotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);

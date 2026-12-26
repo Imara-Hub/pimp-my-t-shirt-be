@@ -47,7 +47,14 @@ export function createApp(options: AppOptions = {}): Express {
   app.get('/health', healthHandler);
 
   // Stand-in for S3 when STORAGE_DRIVER=local (never in production). Streams bodies itself.
-  if (env.STORAGE_DRIVER === 'local') app.use('/dev-storage', createDevStorageRouter());
+  // CORS like a real bucket: the dashboard and storefront PUT files to it from the browser.
+  if (env.STORAGE_DRIVER === 'local') {
+    app.use(
+      '/dev-storage',
+      corsAllowlist(env.CORS_ORIGINS, ['GET', 'PUT', 'OPTIONS']),
+      createDevStorageRouter(),
+    );
+  }
 
   // Reads the refresh cookie for /graphql. Does not touch the body.
   app.use(cookieParser());

@@ -218,6 +218,27 @@ const deliverySchema = new Schema<OrderDeliveryRecord>(
   { _id: false },
 );
 
+/** The buyer's details on an order (also used by custom orders). */
+export const orderCustomerSchema = new Schema<OrderCustomerRecord>(
+  {
+    name: { type: String, required: true },
+    phone: { type: String, required: true },
+    email: { type: String, default: null },
+  },
+  { _id: false },
+);
+
+/** One status change in a history (orders and custom orders). */
+export const statusChangeSchema = new Schema<OrderStatusChange>(
+  {
+    from: { type: String, default: null },
+    to: { type: String, required: true },
+    at: { type: Date, required: true },
+    by: { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const orderSchema = new Schema<OrderRecord>(
   {
     number: { type: String, required: true, unique: true },
@@ -235,14 +256,7 @@ const orderSchema = new Schema<OrderRecord>(
     language: { type: String, enum: ['sw', 'en'], required: true },
     customerId: { type: Schema.Types.ObjectId, required: true },
     customer: {
-      type: new Schema<OrderCustomerRecord>(
-        {
-          name: { type: String, required: true },
-          phone: { type: String, required: true },
-          email: { type: String, default: null },
-        },
-        { _id: false },
-      ),
+      type: orderCustomerSchema,
       required: true,
     },
     lines: { type: [lineSchema], required: true },
@@ -327,20 +341,7 @@ const orderSchema = new Schema<OrderRecord>(
       ],
       default: [],
     },
-    statusHistory: {
-      type: [
-        new Schema<OrderStatusChange>(
-          {
-            from: { type: String, default: null },
-            to: { type: String, required: true },
-            at: { type: Date, required: true },
-            by: { type: String, required: true },
-          },
-          { _id: false },
-        ),
-      ],
-      default: [],
-    },
+    statusHistory: { type: [statusChangeSchema], default: [] },
   },
   { timestamps: true, versionKey: false },
 );
@@ -368,3 +369,25 @@ orderSchema.index(
 
 export const OrderModel = mongoose.model<OrderRecord>('Order', orderSchema, 'orders');
 export const ORDER_ENTITY = 'Order';
+
+/**
+ * A checkout in progress for one clientRequestId (POS mode: the POS hold is taken before the order
+ * transaction, so a repeat must wait for the first attempt instead of taking stock again). Deleted
+ * when the attempt ends; one left by a crashed server is taken over after CHECKOUT_CLAIM_MS.
+ */
+export interface CheckoutClaimRecord {
+  _id: string; // the clientRequestId
+  at: Date;
+}
+const checkoutClaimSchema = new Schema<CheckoutClaimRecord>(
+  { _id: { type: String, required: true }, at: { type: Date, required: true } },
+  { versionKey: false },
+);
+checkoutClaimSchema.index({ at: 1 }, { expireAfterSeconds: 3600 });
+export const CheckoutClaimModel = mongoose.model<CheckoutClaimRecord>(
+  'CheckoutClaim',
+  checkoutClaimSchema,
+  'checkout_claims',
+);
+/** A checkout takes at most the POS answer (15 s) and a transaction; older claims are stale. */
+export const CHECKOUT_CLAIM_MS = 60_000;

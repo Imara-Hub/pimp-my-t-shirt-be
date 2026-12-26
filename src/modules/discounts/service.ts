@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AppError, notFound } from '../../graphql/errors.js';
 import type { StaffActor } from '../../graphql/require-staff.js';
 import { isDuplicateKeyError } from '../../lib/mongo-errors.js';
-import { afterCursorFilter, toConnection, type Connection } from '../../lib/pagination.js';
+import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { withTransaction } from '../../lib/transactions.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
 import { DISCOUNT_CODE_PATTERN, DiscountRefusal, DiscountType } from '../../shared/discounts.js';
@@ -162,14 +162,13 @@ const ListArgs = zPageArgs.extend({ active: z.boolean().nullish() });
 
 export async function listDiscounts(rawArgs: unknown): Promise<Connection<DiscountCodeRecord>> {
   const args = parseInput(ListArgs, rawArgs);
-  const rows = await DiscountCodeModel.find({
-    ...(typeof args.active === 'boolean' ? { active: args.active } : {}),
-    ...afterCursorFilter(args.after),
-  })
-    .sort({ _id: -1 })
-    .limit(args.first + 1)
-    .lean<DiscountCodeRecord[]>();
-  return toConnection(rows, args.first);
+  return newestFirst(
+    DiscountCodeModel,
+    {
+      ...(typeof args.active === 'boolean' ? { active: args.active } : {}),
+    },
+    args,
+  );
 }
 
 export async function getDiscount(rawId: unknown): Promise<DiscountCodeRecord> {

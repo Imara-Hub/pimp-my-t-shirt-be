@@ -17,6 +17,8 @@ enum CartIssueCode {
   DELIVERY_UNAVAILABLE
   "Fewer left at the live price than asked for: see quantityLeft (0 = sold out)."
   LIVE_SOLD_OUT
+  "The cart's discount code can no longer be used: see discountRefusal. Remove it to check out."
+  DISCOUNT_UNAVAILABLE
 }
 
 "Something the buyer must see or fix before checkout."

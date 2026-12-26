@@ -1,0 +1,165 @@
+"""
+A home page banner (slide). The storefront gets only the ones showing now (`homeBanners`);
+the dashboard sees all of them (`contentBanners`).
+"""
+type Banner {
+  id: ID!
+  title: LocalizedText!
+  text: LocalizedText
+  buttonLabel: LocalizedText
+  "A shop path such as /products/classic-tee, or an https link."
+  link: String
+  "Wide image, WebP up to 2400 px."
+  imageUrl: String!
+  "WebP up to 640 px."
+  imageThumbnailUrl: String!
+  "Tall image for phones; null means use the wide one."
+  mobileImageUrl: String
+  mobileImageThumbnailUrl: String
+  imageUploadId: ID! @staff(roles: [MANAGER])
+  mobileImageUploadId: ID @staff(roles: [MANAGER])
+  sortOrder: Int! @staff(roles: [MANAGER])
+  active: Boolean! @staff(roles: [MANAGER])
+  startsAt: DateTime @staff(roles: [MANAGER])
+  endsAt: DateTime @staff(roles: [MANAGER])
+  "Switched on and inside its dates: on the storefront now."
+  showing: Boolean! @staff(roles: [MANAGER])
+  updatedAt: DateTime! @staff(roles: [MANAGER])
+}
+
+input CreateBannerInput {
+  title: LocalizedTextInput!
+  text: LocalizedTextInput
+  "Needs a link."
+  buttonLabel: LocalizedTextInput
+  link: String
+  "A READY BANNER_IMAGE upload."
+  imageUploadId: ID!
+  "Another READY BANNER_IMAGE upload, for phones."
+  mobileImageUploadId: ID
+  "Lower comes first. Default 0."
+  sortOrder: Int
+  "Default true."
+  active: Boolean
+  startsAt: DateTime
+  "Must be after startsAt."
+  endsAt: DateTime
+}
+
+input UpdateBannerInput {
+  title: LocalizedTextInput
+  "Null removes it."
+  text: LocalizedTextInput
+  buttonLabel: LocalizedTextInput
+  link: String
+  imageUploadId: ID
+  "Null removes the phone image."
+  mobileImageUploadId: ID
+  sortOrder: Int
+  active: Boolean
+  startsAt: DateTime
+  endsAt: DateTime
+}
+
+"A featured products section of the home page, such as New or Best sellers."
+type HomeSection {
+  id: ID!
+  title: LocalizedText!
+  "Only products that can be sold, in the chosen order."
+  products: [Product!]!
+  sortOrder: Int! @staff(roles: [MANAGER])
+  active: Boolean! @staff(roles: [MANAGER])
+  "Every chosen product, drafts and archived included, so staff see why one is hidden."
+  chosenProducts: [CatalogueProduct!]! @staff(roles: [MANAGER])
+  updatedAt: DateTime! @staff(roles: [MANAGER])
+}
+
+input CreateHomeSectionInput {
+  title: LocalizedTextInput!
+  "1 to 24 products, in display order."
+  productIds: [ID!]!
+  sortOrder: Int
+  active: Boolean
+}
+
+input UpdateHomeSectionInput {
+  title: LocalizedTextInput
+  productIds: [ID!]
+  sortOrder: Int
+  active: Boolean
+}
+
+enum InfoPageKey {
+  ABOUT
+  DELIVERY
+  RETURNS
+  SIZE_GUIDE
+  FAQ
+  TERMS
+  PRIVACY
+}
+
+"Part of an info page; for the FAQ, the heading is the question."
+type InfoPageSection {
+  heading: LocalizedText
+  "Plain text: blank lines separate paragraphs (never HTML)."
+  body: LocalizedText!
+}
+
+type InfoPage {
+  key: InfoPageKey!
+  title: LocalizedText!
+  intro: LocalizedText
+  sections: [InfoPageSection!]!
+  "WebP up to 1600 px (e.g. the size chart)."
+  imageUrl: String
+  imageThumbnailUrl: String
+  imageUploadId: ID @staff(roles: [MANAGER])
+  published: Boolean! @staff(roles: [MANAGER])
+  updatedAt: DateTime!
+}
+
+input InfoPageSectionInput {
+  heading: LocalizedTextInput
+  body: LocalizedTextInput!
+}
+
+input SaveInfoPageInput {
+  title: LocalizedTextInput!
+  intro: LocalizedTextInput
+  "At most 40."
+  sections: [InfoPageSectionInput!]!
+  "A READY PAGE_IMAGE upload; null removes it; left out keeps it."
+  imageUploadId: ID
+  "Only published pages are on the storefront."
+  published: Boolean!
+}
+
+extend type Query {
+  "The banners showing now, in order."
+  homeBanners: [Banner!]! @public
+  "Featured sections that have at least one product that can be sold."
+  homeSections: [HomeSection!]! @public
+  "A published info page, or null."
+  infoPage(key: InfoPageKey!): InfoPage @public
+  "Published info pages, for the footer."
+  infoPages: [InfoPage!]! @public
+
+  "Every banner (at most 20)."
+  contentBanners: [Banner!]! @staff(roles: [MANAGER])
+  "Every home section (at most 10)."
+  contentHomeSections: [HomeSection!]! @staff(roles: [MANAGER])
+  "Every info page written so far."
+  contentInfoPages: [InfoPage!]! @staff(roles: [MANAGER])
+}
+
+extend type Mutation {
+  createBanner(input: CreateBannerInput!): Banner! @staff(roles: [MANAGER])
+  updateBanner(id: ID!, input: UpdateBannerInput!): Banner! @staff(roles: [MANAGER])
+  deleteBanner(id: ID!): Boolean! @staff(roles: [MANAGER])
+  createHomeSection(input: CreateHomeSectionInput!): HomeSection! @staff(roles: [MANAGER])
+  updateHomeSection(id: ID!, input: UpdateHomeSectionInput!): HomeSection! @staff(roles: [MANAGER])
+  deleteHomeSection(id: ID!): Boolean! @staff(roles: [MANAGER])
+  "Writes the whole page; the first save creates it."
+  saveInfoPage(key: InfoPageKey!, input: SaveInfoPageInput!): InfoPage! @staff(roles: [MANAGER])
+}

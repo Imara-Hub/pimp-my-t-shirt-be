@@ -28,7 +28,8 @@ export const ordersResolvers: Resolvers = {
       orders.placeOrder({ ...input, language: languageOf(input.language) }, meta(ctx)),
     confirmOrderPhone: (_p, { publicCode, code }, ctx) =>
       orders.confirmOrderPhone(publicCode, code, meta(ctx)),
-    resendOrderCode: (_p, { publicCode }, ctx) => orders.resendOrderCode(publicCode, meta(ctx)),
+    resendOrderCode: (_p, { publicCode, phone }, ctx) =>
+      orders.resendOrderCode(publicCode, phone, meta(ctx)),
     updateOrderStatus: (_p, { id, input }, ctx) =>
       processing.updateOrderStatus(actorFrom(ctx), id, input),
     updateOrderCourier: (_p, { id, input }, ctx) =>
