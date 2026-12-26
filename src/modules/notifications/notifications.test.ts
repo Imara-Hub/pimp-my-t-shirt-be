@@ -332,6 +332,17 @@ describe('sendDueNotifications', () => {
     expect(await notifications.sendDueNotifications()).toEqual({ sent: 0, failed: 0 });
   });
 
+  it('gives each email its outbox id, so the provider can send a retry only once', async () => {
+    await confirmedPod();
+    const emailSpy = vi.spyOn(email, 'send');
+    await notifications.sendDueNotifications();
+    const emails = await outbox({ channel: 'EMAIL' });
+    expect(emails.length).toBeGreaterThan(0);
+    expect(emailSpy.mock.calls.map(([m]) => m.id).sort()).toEqual(
+      emails.map((m) => m._id.toHexString()).sort(),
+    );
+  });
+
   it('a failed SMS is retried later and given up after the last try; the order is untouched', async () => {
     const o = await confirmedPod();
     vi.spyOn(sms, 'send').mockRejectedValue(new Error('SMS gateway down'));

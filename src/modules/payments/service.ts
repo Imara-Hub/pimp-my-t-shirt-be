@@ -12,7 +12,7 @@ import { withTransaction } from '../../lib/transactions.js';
 import type { PosHoldAnswer } from '../pos/client.js';
 import { withPosHold } from '../pos/holds.js';
 import { parseInput, toObjectId } from '../../lib/validate.js';
-import { getPayments } from '../../providers/payment/index.js';
+import { getPayments, paymentsAvailable } from '../../providers/payment/index.js';
 import {
   InvalidWebhookSignatureError,
   MalformedWebhookError,
@@ -545,7 +545,10 @@ export async function handleWebhook(
   headers: Record<string, string | string[] | undefined>,
 ): Promise<WebhookResult> {
   const provider = getPayments();
-  if (providerName !== provider.name) return { status: 404, body: { error: 'NOT_FOUND' } };
+  // No gateway (PAYMENT_DRIVER=none): there is no webhook to receive.
+  if (!paymentsAvailable() || providerName !== provider.name) {
+    return { status: 404, body: { error: 'NOT_FOUND' } };
+  }
   let notice;
   try {
     notice = provider.parseWebhook(Buffer.isBuffer(rawBody) ? rawBody : Buffer.alloc(0), headers);

@@ -40,5 +40,12 @@ export const CartIssueCode = {
   LIVE_SOLD_OUT: 'LIVE_SOLD_OUT',
   /** The discount code can no longer be used (details: discountRefusal). Remove it or fix the cart. */
   DISCOUNT_UNAVAILABLE: 'DISCOUNT_UNAVAILABLE',
+  /** Orders are not open yet (no SMS gateway and no payment gateway): catalogue only. */
+  ORDERS_CLOSED: 'ORDERS_CLOSED',
+  /**
+   * Orders are open, but there is no way to pay for this cart: pay on delivery is off for this delivery
+   * choice (or this live session) and online payment is not available yet. Another choice may allow it.
+   */
+  NO_PAYMENT_METHOD: 'NO_PAYMENT_METHOD',
 } as const;
 export type CartIssueCode = (typeof CartIssueCode)[keyof typeof CartIssueCode];

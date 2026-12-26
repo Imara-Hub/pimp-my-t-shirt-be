@@ -49075,6 +49075,60 @@
           }
         }
       ]
+    },
+    {
+      "name": "24 Catalogue launch",
+      "description": "Orders open only when a way to pay exists (SMS gateway for pay on delivery, payment gateway for online).",
+      "item": [
+        {
+          "name": "Ordering status (public)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no GraphQL errors', () => pm.expect(body.errors, JSON.stringify(body.errors)).to.be.undefined);",
+                  "const o = body.data.ordering;",
+                  "pm.test('ordersOpen is true when either way to pay exists', () => pm.expect(o.ordersOpen).to.equal(o.onlinePayment || o.payOnDelivery));",
+                  "pm.test('the test server has both test gateways, so orders are open', () => pm.expect(o).to.eql({ ordersOpen: true, onlinePayment: true, payOnDelivery: true }));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query Ordering {\n  ordering {\n    ordersOpen\n    onlinePayment\n    payOnDelivery\n  }\n}\n",
+                "variables": "{}"
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/graphql",
+              "host": ["{{baseUrl}}"],
+              "path": ["graphql"]
+            },
+            "description": "**Role:** public.\n\nWhether the shop takes orders. With `SMS_DRIVER=none` and `PAYMENT_DRIVER=none` (production before the gateways are in) all three are false, the cart quote shows `ORDERS_CLOSED` and `placeOrder` answers `ORDERS_CLOSED`. Pay on delivery needs the SMS gateway; online payment needs the payment gateway."
+          }
+        }
+      ]
     }
   ],
   "auth": {

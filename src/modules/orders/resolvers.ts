@@ -6,6 +6,7 @@ import { actorFrom } from '../../graphql/require-staff.js';
 import { formatGrouped } from '../../lib/codes.js';
 import { OrderStatus } from '../../shared/orders.js';
 import type { OrderRecord } from './model.js';
+import { orderingStatus } from './ordering.js';
 import * as processing from './processing.js';
 import * as orders from './service.js';
 
@@ -18,6 +19,7 @@ const shared = {
 
 export const ordersResolvers: Resolvers = {
   Query: {
+    ordering: () => orderingStatus(),
     trackOrder: (_p, { publicCode, phone }, ctx) => orders.trackOrder(publicCode, phone, meta(ctx)),
     order: (_p, { id }) => orders.getOrder(id),
     orderByNumber: (_p, { number }) => orders.getOrderByNumber(number),
