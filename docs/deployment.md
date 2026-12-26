@@ -11,7 +11,7 @@ Until then the API can run in production with them **off**:
 | ---------------- | -------------------- | ----------------------------------------------------------------------------------------- |
 | `SMS_DRIVER`     | `none`               | Pay on delivery and at pickup are not offered (they need the SMS code).                   |
 | `PAYMENT_DRIVER` | `none`               | Online payment and custom DTF orders are not offered; payment webhooks answer 404.        |
-| `EMAIL_DRIVER`   | `resend`             | Emails go out through Resend (`RESEND_API_KEY`, `EMAIL_FROM`, optional `EMAIL_REPLY_TO`). |
+| `EMAIL_DRIVER`   | `resend` (or `none`) | Emails go out through Resend (`RESEND_API_KEY`, `EMAIL_FROM`, optional `EMAIL_REPLY_TO`). |
 
 With both gateways off, **orders are closed**: the public `ordering` query answers
 `ordersOpen: false`, the cart quote shows the `ORDERS_CLOSED` issue and `placeOrder` refuses with
@@ -21,6 +21,10 @@ on delivery and pickup; the payment gateway alone opens online payment).
 
 The console SMS, console email and mock payment gateway exist only for development and tests and are
 refused in production.
+
+`EMAIL_DRIVER=none` runs without email until Resend is set up: queued emails (staff alerts, buyer
+messages) wait as pending on the dashboard's notifications page, and go out once `EMAIL_DRIVER=resend`
+and its values are set and the service restarts. Older alerts are then sent too.
 
 ### Resend
 
