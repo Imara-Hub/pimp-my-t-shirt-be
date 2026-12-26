@@ -342,6 +342,50 @@ async function seedCategories(
   return categoryIds;
 }
 
+/**
+ * With the POS connected, categories are the POS's (made online by the sync): each demo category is the
+ * POS category of the same name (e.g. Plain), which gets the demo's picture, description and order.
+ * A demo category the POS does not have uses the POS's first one, so the demo's links still work.
+ */
+async function decoratePosCategories(
+  actor: StaffActor,
+  log: DemoOptions['log'],
+): Promise<Map<CategoryKey, string>> {
+  log('categories (from the POS)');
+  const fromPos = (await catalogue.listCategories({ includeInactive: true })).filter(
+    (c) => c.posCategoryId,
+  );
+  if (fromPos.length === 0) throw new Error('The POS has no categories: add some first');
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const categoryIds = new Map<CategoryKey, string>();
+  for (const [i, c] of CATEGORIES.entries()) {
+    const match = fromPos.find(
+      (p) => same(p.name.en, c.key) || same(p.name.en, c.en) || same(p.name.en, c.sw),
+    );
+    if (!match) {
+      categoryIds.set(c.key, fromPos[0]!._id.toHexString());
+      continue;
+    }
+    const examples = PRODUCTS.filter((p) => p.category === c.key).slice(0, 3);
+    const imageUploadId = await uploadImage(
+      actor,
+      'CATEGORY_IMAGE',
+      await categoryPhoto(
+        c.background,
+        examples.map((p, n) => shirtOf(p, p.colours[n % p.colours.length]!)),
+      ),
+      `category-${c.key.toLowerCase()}.png`,
+    );
+    await catalogue.updateCategory(actor, match._id, {
+      description: text(c.descriptionSw, c.descriptionEn),
+      sortOrder: i * 10,
+      imageUploadId,
+    });
+    categoryIds.set(c.key, match._id.toHexString());
+  }
+  return categoryIds;
+}
+
 async function seedCatalogue(
   actor: StaffActor,
   defs: DemoProduct[],
@@ -485,11 +529,11 @@ async function seedCatalogueFromPos(
   actor: StaffActor,
   log: DemoOptions['log'],
 ): Promise<{ products: SeededProduct[]; categoryIds: Map<CategoryKey, string> }> {
-  const categoryIds = await seedCategories(actor, log);
   log('products from the POS');
   const read = await syncFromPos();
   if (!read) throw new Error('The POS could not be read (another sync was running): try again');
   if (read.failed) throw new Error(`${read.failed} POS product(s) could not be read: see the log`);
+  const categoryIds = await decoratePosCategories(actor, log);
   const linked = await ProductModel.find({ 'pos.productId': { $type: 'string' } })
     .sort({ 'pos.code': 1 })
     .lean<ProductRecord[]>();
@@ -520,8 +564,8 @@ async function seedCatalogueFromPos(
       ...(record.pos!.active ? {} : { status: 'DRAFT' as const }),
     };
     log(`product ${record.pos!.code}: ${record.name.en}`);
+    // Its category is its POS category's (set by the sync).
     await catalogue.updateProduct(actor, record._id, {
-      categoryId: categoryIds.get(category)!,
       description: text(def.descriptionSw, def.descriptionEn),
     });
     await photographColours(actor, record, def);

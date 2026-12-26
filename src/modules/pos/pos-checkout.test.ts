@@ -10,8 +10,10 @@ import type { LocalStorage } from '../../providers/storage/local.js';
 import { AuditEntryModel } from '../audit/model.js';
 import * as cart from '../cart/service.js';
 import {
+  CategoryModel,
   ProductModel,
   VariantModel,
+  type CategoryRecord,
   type ProductRecord,
   type VariantRecord,
 } from '../catalogue/model.js';
@@ -31,7 +33,7 @@ import { PosCallModel } from './model.js';
 import { queuePosCall } from './calls.js';
 import { posSyncStatus, syncFromPos } from './service.js';
 import { actorOf, insertStaff } from '../../../test/helpers/auth.js';
-import { newCategory, readyPhoto } from '../../../test/helpers/catalogue.js';
+import { readyPhoto } from '../../../test/helpers/catalogue.js';
 import { connectTestDb, disconnectTestDb, resetRateLimits } from '../../../test/helpers/db.js';
 import { connectPos, FakePos } from '../../../test/helpers/fake-pos.js';
 import { removeTempStorage, useTempStorage } from '../../../test/helpers/storage.js';
@@ -112,8 +114,13 @@ async function posShirt(onHand = 5): Promise<{ product: ProductRecord; m: Varian
 }
 
 async function publish(product: ProductRecord): Promise<ProductRecord> {
-  const category = await newCategory(manager, `Cat ${Math.random()}`);
-  await catalogue.updateProduct(manager, product._id, { categoryId: category._id.toString() });
+  // A POS shirt is in its POS category (Plain) already; a printed design is put there.
+  if (!product.categoryId) {
+    const plain = (await CategoryModel.findOne({
+      posCategoryId: 'cat-plain',
+    }).lean<CategoryRecord>())!;
+    await catalogue.updateProduct(manager, product._id, { categoryId: plain._id.toString() });
+  }
   for (const c of product.colours) {
     await catalogue.setColourPhotos(manager, product._id, c._id, [await readyPhoto()]);
   }
@@ -248,6 +255,51 @@ describe('checkout holds the shirts in the POS', () => {
     });
     expect(await OrderModel.countDocuments()).toBe(0);
     expect(await here(m)).toEqual({ onHand: 5, reserved: 0 });
+  });
+
+  it('a hold whose answer was lost is given back: the till is not blocked until it expires', async () => {
+    const { m } = await posShirt(5);
+    const { token, total } = await cartWith([[m, 2]]);
+    pos.loseNextHoldAnswer = true;
+    await expect(
+      orders.placeOrder(
+        {
+          cartToken: token,
+          clientRequestId: randomUUID(),
+          paymentMethod: 'PAY_ON_DELIVERY',
+          customer: { name: 'Asha', phone: PHONE },
+          expectedTotal: total,
+        },
+        meta,
+      ),
+    ).rejects.toMatchObject({ code: 'POS_UNAVAILABLE' });
+    expect(await OrderModel.countDocuments()).toBe(0);
+    // The POS took the hold, but the shop gave it straight back.
+    expect(posStock()).toEqual({ onHand: 5, reserved: 0 });
+    expect(pos.requests.map((r) => r.op)).toContain('onlineRelease');
+  });
+
+  it('the POS down when holding: the release is queued for when it is back (it answers "nothing held")', async () => {
+    const { m } = await posShirt(5);
+    const { token, total } = await cartWith([[m, 1]]);
+    pos.mode = 'down';
+    await expect(
+      orders.placeOrder(
+        {
+          cartToken: token,
+          clientRequestId: randomUUID(),
+          paymentMethod: 'PAY_ON_DELIVERY',
+          customer: { name: 'Asha', phone: PHONE },
+          expectedTotal: total,
+        },
+        meta,
+      ),
+    ).rejects.toMatchObject({ code: 'POS_UNAVAILABLE' });
+    expect(await PosCallModel.countDocuments({ op: 'RELEASE' })).toBe(1);
+    pos.mode = 'up';
+    await sendPosCalls(new Date(Date.now() + 10 * 60_000));
+    expect(await PosCallModel.countDocuments({ op: 'RELEASE', status: 'DONE' })).toBe(1);
+    expect(posStock()).toEqual({ onHand: 5, reserved: 0 });
   });
 
   it('done when: a failure after the POS hold leaves nothing held (the hold is given back)', async () => {

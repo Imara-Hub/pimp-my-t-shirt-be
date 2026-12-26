@@ -5,6 +5,7 @@ import { posConnected } from '../../lib/pos-link.js';
 import { withTransaction } from '../../lib/transactions.js';
 import { ErrorCode } from '../../shared/error-codes.js';
 import { ProductModel, type ProductRecord } from '../catalogue/model.js';
+import { applyPosCategories } from '../catalogue/pos-category.js';
 import {
   applyPosProduct,
   type PosProductData,
@@ -60,6 +61,9 @@ const fromLink = (p: ProductRecord): PosProductData => ({
   code: p.pos!.code,
   name: p.pos!.name,
   type: p.pos!.type,
+  categoryId: p.pos!.categoryId ?? null,
+  // Not read with the variants: the product's colours are left as they are.
+  colours: null,
   price: p.pos!.price,
   cost: p.cost ?? 0,
   active: p.pos!.active,
@@ -88,6 +92,9 @@ async function applyCatalogue(
     for (const p of linked) products.set(p.pos!.productId, fromLink(p));
     complete = linked.length === onlyVariants.length;
   }
+
+  // Categories first: each product goes in the online category of its POS category.
+  await withTransaction((session) => applyPosCategories(catalogue.categories, session));
 
   const result: PosSyncResult = {
     products: catalogue.products.length,

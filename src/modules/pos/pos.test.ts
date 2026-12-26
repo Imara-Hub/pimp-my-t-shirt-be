@@ -3,8 +3,10 @@ import { createApp } from '../../http/app.js';
 import { withTransaction } from '../../lib/transactions.js';
 import { AuditEntryModel } from '../audit/model.js';
 import {
+  CategoryModel,
   ProductModel,
   VariantModel,
+  type CategoryRecord,
   type ProductRecord,
   type VariantRecord,
 } from '../catalogue/model.js';
@@ -17,7 +19,7 @@ import { PosUnavailableError } from './client.js';
 import { PosSyncStateModel } from './model.js';
 import { posSyncStatus, runPosSyncJob, syncFromPos } from './service.js';
 import { actorOf, insertStaff, loginAs } from '../../../test/helpers/auth.js';
-import { newCategory, readyPhoto, text } from '../../../test/helpers/catalogue.js';
+import { readyPhoto, text } from '../../../test/helpers/catalogue.js';
 import { connectTestDb, disconnectTestDb, resetRateLimits } from '../../../test/helpers/db.js';
 import { connectPos, FAKE_POS_KEY, FakePos } from '../../../test/helpers/fake-pos.js';
 import { errorCode, gql } from '../../../test/helpers/graphql.js';
@@ -72,11 +74,15 @@ const linked = (posId = 'p1') =>
   ProductModel.findOne({ 'pos.productId': posId }).lean<ProductRecord>();
 const variantBySku = (sku: string) => VariantModel.findOne({ sku }).lean<VariantRecord>();
 
-/** Puts the synced product in a category with a photo and publishes it, as staff would. */
+/** Gives the synced product a photo and publishes it, as staff would (a design goes in Plain). */
 async function publish(product: ProductRecord): Promise<ProductRecord> {
   const actor = actorOf(manager);
-  const category = await newCategory(actor, `Cat ${Math.random()}`);
-  await catalogue.updateProduct(actor, product._id, { categoryId: category._id.toString() });
+  if (!product.categoryId) {
+    const plain = (await CategoryModel.findOne({
+      posCategoryId: 'cat-plain',
+    }).lean<CategoryRecord>())!;
+    await catalogue.updateProduct(actor, product._id, { categoryId: plain._id.toString() });
+  }
   await catalogue.setColourPhotos(actor, product._id, product.colours[0]!._id, [
     await readyPhoto(),
   ]);
@@ -95,7 +101,6 @@ describe('syncFromPos: products from the POS', () => {
       name: { sw: 'Classic round neck', en: 'Classic round neck' },
       slug: 'classic-round-neck',
       status: 'DRAFT',
-      categoryId: null,
       price: 15_000,
       cost: 8_000,
       pos: { productId: 'p1', code: 'RN1', type: 'ROUND_NECK', active: true },
@@ -200,25 +205,48 @@ describe('syncFromPos: products from the POS', () => {
     expect(await linked('p2')).toMatchObject({ price: 30_000, pos: { type: 'OVERSIZED' } });
   });
 
-  it('a POS product switched off leaves the storefront and comes back when switched on', async () => {
+  it('a POS product switched off stays on the storefront as not available, and cannot be bought', async () => {
     shopShirt();
     await syncFromPos();
-    await publish((await linked())!);
+    const published = await publish((await linked())!);
+    const m = (await variantBySku('RN1-BLACK-M'))!;
 
     pos.change('p1', { active: false });
     await syncFromPos();
-    expect(await linked()).toMatchObject({ status: 'DRAFT', hiddenByPos: true });
-    // Staff cannot publish it while the POS has it off sale.
-    await expect(
-      catalogue.setProductStatus(actorOf(manager), (await linked())!._id, 'PUBLISHED'),
-    ).rejects.toMatchObject({
-      code: 'PRODUCT_INCOMPLETE',
-      extensions: { details: { missing: ['posOnSale'] } },
-    });
+    expect(await linked()).toMatchObject({ status: 'PUBLISHED', posOffSale: true });
+    expect((await catalogue.loadSaleViews([m._id])).get(m._id.toHexString())?.sellable).toBe(false);
+    const shown = await gql<{
+      product: { onSale: boolean; inStock: boolean; variants: { inStock: boolean }[] };
+    }>(
+      app,
+      `query ($slug: String!) { product(slug: $slug) { onSale inStock variants { inStock } } }`,
+      { slug: published.slug },
+    );
+    expect(shown.body.data?.product).toMatchObject({ onSale: false, inStock: false });
+    expect(shown.body.data?.product.variants.every((v) => !v.inStock)).toBe(true);
+    expect(await AuditEntryModel.countDocuments({ action: 'product.pos_off_sale' })).toBe(1);
 
     pos.change('p1', { active: true });
     await syncFromPos();
-    expect(await linked()).toMatchObject({ status: 'PUBLISHED', hiddenByPos: false });
+    expect(await linked()).toMatchObject({ status: 'PUBLISHED', posOffSale: false });
+    expect((await catalogue.loadSaleViews([m._id])).get(m._id.toHexString())?.sellable).toBe(true);
+  });
+
+  it('a draft cannot be published while the POS has it off sale', async () => {
+    shopShirt();
+    pos.change('p1', { active: false });
+    await syncFromPos();
+    const product = (await linked())!;
+    const actor = actorOf(manager);
+    await catalogue.setColourPhotos(actor, product._id, product.colours[0]!._id, [
+      await readyPhoto(),
+    ]);
+    await expect(catalogue.setProductStatus(actor, product._id, 'PUBLISHED')).rejects.toMatchObject(
+      {
+        code: 'PRODUCT_INCOMPLETE',
+        extensions: { details: { missing: ['posOnSale'] } },
+      },
+    );
   });
 });
 
@@ -271,7 +299,7 @@ describe('syncFromPos: when the POS cannot be read', () => {
 });
 
 describe('what comes from the POS is changed there', () => {
-  it('name, price, cost, sizes, colour names and stock are POS_MANAGED; shop-window fields are not', async () => {
+  it('name, price, cost, sizes, colours and stock are POS_MANAGED; shop-window fields are not', async () => {
     shopShirt();
     await syncFromPos();
     const actor = actorOf(manager);
@@ -283,7 +311,7 @@ describe('what comes from the POS is changed there', () => {
     await refused(
       catalogue.createProduct(actor, {
         name: text('Tee'),
-        categoryId: (await newCategory(actor))._id.toString(),
+        categoryId: product.categoryId!.toString(),
         price: 1000,
       }),
     );
@@ -305,6 +333,12 @@ describe('what comes from the POS is changed there', () => {
     await refused(
       catalogue.updateProductColour(actor, product._id, product.colours[0]!._id, {
         name: text('Jet'),
+      }),
+    );
+    await refused(
+      catalogue.updateProductColour(actor, product._id, product.colours[1]!._id, {
+        family: 'BLUE',
+        hex: '#123456',
       }),
     );
     await refused(catalogue.updateVariant(actor, m._id, { price: 1000 }));
@@ -329,16 +363,6 @@ describe('what comes from the POS is changed there', () => {
       compareAtPrice: 20_000,
     });
     expect(edited).toMatchObject({ slug: 'soft-round-neck', compareAtPrice: 20_000 });
-    const recoloured = await catalogue.updateProductColour(
-      actor,
-      product._id,
-      product.colours[1]!._id,
-      {
-        family: 'BLUE',
-        hex: '#123456',
-      },
-    );
-    expect(recoloured.colours[1]).toMatchObject({ family: 'BLUE', hex: '#123456' });
     expect(
       (await catalogue.updateVariant(actor, m._id, { lowStockThreshold: 2 })).variant
         .lowStockThreshold,
@@ -375,14 +399,20 @@ describe('what comes from the POS is changed there', () => {
     const id = (await linked())!._id.toString();
     const read = await gql<{ catalogueProduct: Record<string, unknown> }>(
       app,
-      `query ($id: ID!) { catalogueProduct(id: $id) { category { id } hiddenByPos pos { code type name onSale } variants { sku posSku onHand } } }`,
+      `query ($id: ID!) { catalogueProduct(id: $id) { category { id } posOffSale categoryFromPos pos { code type name onSale } variants { sku posSku onHand } } }`,
       { id },
       { token },
     );
     expect(read.body.data?.catalogueProduct).toMatchObject({
-      category: null,
-      hiddenByPos: false,
-      pos: { code: 'RN1', type: 'ROUND_NECK', name: 'Classic round neck', onSale: true },
+      category: { id: (await linked())!.categoryId!.toString() },
+      posOffSale: false,
+      categoryFromPos: true,
+      pos: {
+        code: 'RN1',
+        type: 'ROUND_NECK',
+        name: 'Classic round neck',
+        onSale: true,
+      },
     });
 
     connectPos(null);
@@ -457,18 +487,21 @@ describe('printed-on-demand designs', () => {
     );
   });
 
-  it('leaves the storefront with its plain shirt', async () => {
+  it('is not available while its plain shirt is off sale in the POS', async () => {
     const { made } = await design();
     await publish(made);
     pos.change('p1', { active: false });
     await syncFromPos();
     expect(await ProductModel.findById(made._id).lean()).toMatchObject({
-      status: 'DRAFT',
-      hiddenByPos: true,
+      status: 'PUBLISHED',
+      posOffSale: true,
     });
     pos.change('p1', { active: true });
     await syncFromPos();
-    expect(await ProductModel.findById(made._id).lean()).toMatchObject({ status: 'PUBLISHED' });
+    expect(await ProductModel.findById(made._id).lean()).toMatchObject({
+      status: 'PUBLISHED',
+      posOffSale: false,
+    });
   });
 
   it('only on a plain POS shirt; a print fee only on designs', async () => {

@@ -116,6 +116,10 @@ export async function withPosHold<T>(
   try {
     answer = await posHold({ requestId, reference: hold.reference, lines: pos.lines, holdMinutes });
   } catch (err) {
+    // No answer (e.g. a timeout) does not mean nothing was held: the POS may have taken the hold and
+    // its answer got lost. Give it back (the POS answers "nothing held" if it never got it), so the
+    // till is not blocked until the hold expires.
+    if (err instanceof PosUnavailableError) await giveBack(requestId, hold.reference);
     throw holdError(err, pos.variantOf);
   }
   let result: T;

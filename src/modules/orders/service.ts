@@ -164,7 +164,10 @@ async function claimCheckout(
     const order = await repeatOf(clientRequestId, cartToken);
     if (order) return order;
     if (Date.now() > deadline) {
-      throw new AppError(ErrorCode.BAD_REQUEST, 'This checkout is still being placed: try again');
+      throw new AppError(
+        ErrorCode.CHECKOUT_IN_PROGRESS,
+        'This checkout is still being placed: send the same request again',
+      );
     }
     await CheckoutClaimModel.deleteOne({
       _id: clientRequestId,

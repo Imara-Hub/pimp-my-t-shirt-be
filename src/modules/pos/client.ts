@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
 import { SIZES } from '../../shared/catalogue.js';
+import type { PosCategoryData } from '../catalogue/pos-category.js';
 import type { PosProductData, PosVariantData } from '../catalogue/pos-products.js';
 
-/** The POS's answer to onlineCatalogue: products, variants and when the read started. */
+/** The POS's answer to onlineCatalogue: every category, changed products and variants, and when the read started. */
 export interface PosCatalogue {
+  categories: PosCategoryData[];
   products: PosProductData[];
   variants: PosVariantData[];
   until: Date;
@@ -45,11 +47,22 @@ const REFUSALS = new Set(['INSUFFICIENT_STOCK', 'NOT_FOUND', 'BAD_USER_INPUT']);
 const CATALOGUE_QUERY = /* GraphQL */ `
   query OnlineCatalogue($since: DateTime) {
     onlineCatalogue(since: $since) {
+      categories {
+        id
+        name
+        active
+      }
       products {
         id
         code
         name
         type
+        categoryId
+        colours {
+          name
+          key
+          hex
+        }
         price
         cost
         active
@@ -74,12 +87,26 @@ const zCount = z.number().int().min(0);
 const CatalogueAnswer = z.object({
   data: z.object({
     onlineCatalogue: z.object({
+      categories: z.array(
+        z.object({ id: z.string().min(1), name: z.string(), active: z.boolean() }),
+      ),
       products: z.array(
         z.object({
           id: z.string().min(1),
           code: z.string().min(1),
           name: z.string(),
           type: z.string().min(1),
+          categoryId: z.string().min(1),
+          colours: z.array(
+            z.object({
+              name: z.string(),
+              key: z.string().min(1),
+              hex: z
+                .string()
+                .regex(/^#[0-9A-Fa-f]{6}$/)
+                .nullable(),
+            }),
+          ),
           price: z.number().int().min(0),
           cost: z.number().int().min(0),
           active: z.boolean(),

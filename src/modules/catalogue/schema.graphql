@@ -63,6 +63,8 @@ type Category {
   imageThumbnailUrl: String
   "Send it again in updateCategory to keep the image."
   imageUploadId: ID @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
+  "A POS category: its name and on/off come from the POS (POS_MANAGED here); picture, description, slug and order are set here."
+  fromPos: Boolean! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
 }
 
 type ProductPhoto {
@@ -122,8 +124,10 @@ type Product {
   "Only colours with a variant on sale."
   colours: [ProductColour!]!
   sizes: [ShirtSize!]!
-  "At least one size in stock."
+  "At least one size in stock. False when not on sale."
   inStock: Boolean!
+  "False: not available now (off sale in the shop). Shown, but it cannot be bought."
+  onSale: Boolean!
   "Only variants on sale."
   variants: [ProductVariant!]!
 }
@@ -218,8 +222,10 @@ type CatalogueProduct {
   printBase: CatalogueProduct
   "A printed design's price is its plain shirt's POS price + this (TZS)."
   printFee: Int
-  "True while the POS has it off sale: it was published and goes back on the storefront by itself."
-  hiddenByPos: Boolean!
+  "True while the POS has it off sale (or its plain shirt): the storefront shows it as not available."
+  posOffSale: Boolean!
+  "A POS product: its category is the online one of its POS category (POS_MANAGED here)."
+  categoryFromPos: Boolean!
   "Default prices for the variants, in whole TZS."
   price: Int!
   compareAtPrice: Int
@@ -376,8 +382,22 @@ extend type Query {
   catalogueProduct(id: ID!): CatalogueProduct! @staff(roles: [MANAGER, ORDER_STAFF, PRINT_OPERATOR])
 }
 
+type PublishReadySkip {
+  product: CatalogueProduct!
+  "What it lacks: activeCategory, activeVariant, photo, posOnSale."
+  missing: [String!]!
+}
+
+type PublishReadyResult {
+  published: Int!
+  "Drafts that cannot be published yet."
+  skipped: [PublishReadySkip!]!
+}
+
 extend type Mutation {
+  "POS_MANAGED while the POS is connected: categories come from it."
   createCategory(input: CreateCategoryInput!): Category! @staff(roles: [MANAGER])
+  "For a POS category (fromPos), name and active are POS_MANAGED when changed."
   updateCategory(id: ID!, input: UpdateCategoryInput!): Category! @staff(roles: [MANAGER])
 
   "Starts as DRAFT. POS_MANAGED when the POS is connected: products come from it."
@@ -388,6 +408,8 @@ extend type Mutation {
   updateProduct(id: ID!, input: UpdateProductInput!): CatalogueProduct! @staff(roles: [MANAGER])
   "PUBLISHED needs an active category, an active variant and a photo (PRODUCT_INCOMPLETE)."
   setProductStatus(id: ID!, status: ProductStatus!): CatalogueProduct! @staff(roles: [MANAGER])
+  "Publishes every draft that is complete (as setProductStatus checks), each audited; lists the drafts left."
+  publishReadyProducts: PublishReadyResult! @staff(roles: [MANAGER])
 
   addProductColour(productId: ID!, input: ProductColourInput!): CatalogueProduct!
     @staff(roles: [MANAGER])

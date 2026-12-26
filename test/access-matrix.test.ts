@@ -179,6 +179,11 @@ const OPERATIONS: Operation[] = [
     source: `mutation { setProductStatus(id: "${UNKNOWN_ID}", status: PUBLISHED) { id } }`,
   },
   {
+    field: 'Mutation.publishReadyProducts',
+    roles: ['OWNER', 'MANAGER'],
+    source: `mutation { publishReadyProducts { published } }`,
+  },
+  {
     field: 'Mutation.addProductColour',
     roles: ['OWNER', 'MANAGER'],
     source: `mutation { addProductColour(productId: "${UNKNOWN_ID}", input: { name: { sw: "Nyeusi", en: "Black" }, family: BLACK, hex: "#000000" }) { id } }`,

@@ -167,6 +167,11 @@ export const ErrorCode = {
   POS_MANAGED: 'POS_MANAGED',
   /** The POS did not answer or refused; the shop keeps its last copy (details: reason). */
   POS_UNAVAILABLE: 'POS_UNAVAILABLE',
+  /**
+   * The same checkout (clientRequestId) is still being placed by an earlier request. Not a refusal: the
+   * order may still be made, so the buyer sends the same clientRequestId again.
+   */
+  CHECKOUT_IN_PROGRESS: 'CHECKOUT_IN_PROGRESS',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

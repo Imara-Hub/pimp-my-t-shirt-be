@@ -17,7 +17,7 @@ import { updateSettings } from '../settings/service.js';
 import { StaffModel } from '../staff/model.js';
 import { ReservationModel, StockMovementModel } from '../stock/model.js';
 import * as stock from '../stock/service.js';
-import { OrderModel } from './model.js';
+import { CheckoutClaimModel, CHECKOUT_CLAIM_MS, OrderModel } from './model.js';
 import * as orders from './service.js';
 import { actorOf, insertStaff, loginAs } from '../../../test/helpers/auth.js';
 import { stockedProduct } from '../../../test/helpers/catalogue.js';
@@ -147,6 +147,29 @@ describe('done when: a repeated clientRequestId creates one order', () => {
     expect(await OrderModel.countDocuments()).toBe(1);
     expect(await ReservationModel.countDocuments()).toBe(1);
     expect(await levels(m)).toEqual({ onHand: 10, reserved: 3 });
+  });
+
+  it('a repeat that waited too long for the first request gets CHECKOUT_IN_PROGRESS (send it again), not a refusal', async () => {
+    const { m } = await stockedProduct(actor);
+    const z = await zone();
+    const { token, total } = await readyCart([[m, 1]], z._id);
+    const input = orderInput(token, total);
+    // Another request is still placing this checkout (e.g. a slow live checkout): its claim stays
+    // fresh, so it is not taken over, while the clock runs fast and this request's wait runs out.
+    await CheckoutClaimModel.create({
+      _id: input.clientRequestId,
+      at: new Date(Date.now() + 100 * CHECKOUT_CLAIM_MS),
+    });
+    const start = Date.now();
+    let calls = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => start + calls++ * (CHECKOUT_CLAIM_MS / 2));
+    await expect(orders.placeOrder(input, meta)).rejects.toMatchObject({
+      code: 'CHECKOUT_IN_PROGRESS',
+    });
+    vi.restoreAllMocks();
+    // Sent again once the first one is done, the same id goes ahead.
+    await CheckoutClaimModel.deleteOne({ _id: input.clientRequestId });
+    expect((await orders.placeOrder(input, meta)).created).toBe(true);
   });
 
   it('the same id from another cart is refused, not answered with the other order', async () => {

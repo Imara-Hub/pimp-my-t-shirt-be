@@ -24,6 +24,11 @@ export interface CategoryRecord {
   imageUploadId: Types.ObjectId | null;
   imageKey: string | null;
   imageThumbnailKey: string | null;
+  /**
+   * The POS category it mirrors: name and on/off come from the POS (POS_MANAGED here); only the
+   * picture, description, slug and order are set online. Null for a category made here.
+   */
+  posCategoryId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -38,10 +43,15 @@ const categorySchema = new Schema<CategoryRecord>(
     imageUploadId: { type: Schema.Types.ObjectId, default: null },
     imageKey: { type: String, default: null },
     imageThumbnailKey: { type: String, default: null },
+    posCategoryId: { type: String, default: null },
   },
   { timestamps: true, versionKey: false },
 );
 categorySchema.index({ slug: 1 }, { unique: true });
+categorySchema.index(
+  { posCategoryId: 1 },
+  { unique: true, partialFilterExpression: { posCategoryId: { $type: 'string' } } },
+);
 categorySchema.index({ active: 1, sortOrder: 1, _id: 1 });
 
 export const CategoryModel = mongoose.model<CategoryRecord>(
@@ -85,6 +95,8 @@ export interface ProductPosLink {
   code: string;
   /** e.g. ROUND_NECK */
   type: string;
+  /** The POS category id: the product is in the online category linked to it. Null before categories. */
+  categoryId: string | null;
   /** The POS name, as received (both languages use it). */
   name: string;
   /** The POS price as received; below 1 means not for sale (the online price stays the last valid one). */
@@ -120,8 +132,13 @@ export interface ProductRecord {
   /** TZS added to the plain shirt's price for a printed-on-demand design. */
   printFee?: number | null;
   /**
-   * True when the sync took the product off the storefront (switched off or unpriced in the POS): it
-   * is published again by itself when the POS puts it back on sale.
+   * True while the POS has it off sale (switched off or unpriced there, or its plain shirt is): the
+   * storefront still shows it, as not available, and it cannot be bought. Kept up to date by the sync.
+   */
+  posOffSale?: boolean;
+  /**
+   * Retired: an earlier sync moved products off sale in the POS back to DRAFT and set this. The server
+   * puts such products back on the storefront (as not available) when it starts (retireHiddenByPos).
    */
   hiddenByPos?: boolean;
 
@@ -164,6 +181,7 @@ const posLinkSchema = new Schema<ProductPosLink>(
     productId: { type: String, required: true },
     code: { type: String, required: true },
     type: { type: String, required: true },
+    categoryId: { type: String, default: null },
     name: { type: String, required: true },
     price: { type: Number, required: true },
     active: { type: Boolean, required: true },
@@ -191,6 +209,7 @@ const productSchema = new Schema<ProductRecord>(
     pos: { type: posLinkSchema, default: null },
     printBaseProductId: { type: Schema.Types.ObjectId, ref: 'Product', default: null },
     printFee: { type: Number, default: null, min: 0 },
+    posOffSale: { type: Boolean, default: false },
     hiddenByPos: { type: Boolean, default: false },
     minPrice: { type: Number, default: null },
     maxPrice: { type: Number, default: null },

@@ -38,6 +38,7 @@ import { languageOf, type LocalizedText } from '../../shared/localized.js';
 import { zLocalizedText, zMoneyTzs, zObjectId, zPageArgs } from '../../shared/schemas.js';
 import { auditSnapshot, recordAudit, recordChange, type Actor } from '../audit/service.js';
 import { inStockProductIds } from '../stock/service.js';
+import { categoryFromPos } from './pos-category.js';
 import { UploadPurpose } from '../uploads/rules.js';
 import {
   attachUpload,
@@ -257,6 +258,9 @@ async function assertCategorySlugFree(
 
 export async function createCategory(actor: Actor, rawInput: unknown): Promise<CategoryRecord> {
   const input = parseInput(CreateCategoryInput, rawInput);
+  if (posConnected()) {
+    throw new AppError(ErrorCode.POS_MANAGED, 'Categories come from the POS: add them there');
+  }
   return retryOnRace(() =>
     withTransaction(async (session) => {
       let slug: string;
@@ -330,6 +334,18 @@ export async function updateCategory(
       const before = await CategoryModel.findById(id, null, { session }).lean<CategoryRecord>();
       if (!before) throw notFound('Category');
       if (Object.keys(input).length === 0) return before;
+      // A POS category's name and on/off are the POS's: sending them unchanged is fine (the form sends all).
+      if (before.posCategoryId) {
+        const renamed =
+          input.name !== undefined &&
+          (input.name.sw !== before.name.sw || input.name.en !== before.name.en);
+        if (renamed) throw posManaged('The name');
+        if (input.active !== undefined && input.active !== before.active) {
+          throw posManaged('Its on/off switch');
+        }
+        delete input.name;
+        delete input.active;
+      }
       if (input.slug && input.slug !== before.slug) {
         await assertCategorySlugFree(input.slug, session, id);
       }
@@ -596,6 +612,9 @@ export async function updateProduct(
       if (before.pos && input.name) throw posManaged('The name');
       if (fromPos(before) && input.price !== undefined) throw posManaged('The price');
       if (fromPos(before) && input.cost !== undefined) throw posManaged('The cost');
+      if (input.categoryId && categoryFromPos(before)) {
+        throw posManaged('The category');
+      }
       if (input.printFee !== undefined && !before.printBaseProductId) {
         throw badField('printFee', 'only printed designs have a print fee');
       }
@@ -655,8 +674,6 @@ export async function setProductStatus(
       {
         $set: {
           status,
-          // A status staff choose wins over the sync's: it will not publish the product by itself.
-          hiddenByPos: false,
           ...(status === ProductStatus.PUBLISHED ? { publishedAt: new Date() } : {}),
         },
       },
@@ -668,6 +685,46 @@ export async function setProductStatus(
     await auditProductChange(actor, 'product.status_change', before, after, session);
     return after;
   });
+}
+
+/** What publishReadyProducts did: how many it published, and each draft it left, with what it lacks. */
+export interface PublishReadyResult {
+  published: number;
+  skipped: { product: ProductRecord; missing: string[] }[];
+}
+
+/** Most drafts one publishReadyProducts call looks at. */
+const PUBLISH_READY_MAX = 500;
+
+/**
+ * Publishes every draft that can be: an active category, an active size, a photo of a colour on sale and
+ * (for POS products) on sale in the POS. One transaction per product, each audited as a status change;
+ * drafts that cannot be published are listed with what they lack.
+ */
+export async function publishReadyProducts(actor: Actor): Promise<PublishReadyResult> {
+  const drafts = await ProductModel.find({ status: ProductStatus.DRAFT }, { _id: 1 })
+    .sort({ _id: 1 })
+    .limit(PUBLISH_READY_MAX)
+    .lean<{ _id: Types.ObjectId }[]>();
+  const result: PublishReadyResult = { published: 0, skipped: [] };
+  for (const { _id } of drafts) {
+    const outcome = await withTransaction(async (session) => {
+      const before = await loadProduct(_id, session);
+      if (before.status !== ProductStatus.DRAFT) return null;
+      const missing = await publishMissing(before, session, { checkCategory: true });
+      if (missing.length) return { product: before, missing };
+      const after = (await ProductModel.findOneAndUpdate(
+        { _id, status: ProductStatus.DRAFT },
+        { $set: { status: ProductStatus.PUBLISHED, publishedAt: new Date() } },
+        { returnDocument: 'after', session },
+      ).lean<ProductRecord>())!;
+      await auditProductChange(actor, 'product.status_change', before, after, session);
+      return 'published' as const;
+    });
+    if (outcome === 'published') result.published += 1;
+    else if (outcome) result.skipped.push(outcome);
+  }
+  return result;
 }
 
 // --- colours and photos -----------------------------------------------------------------------
@@ -728,7 +785,7 @@ export async function updateProductColour(
   return withTransaction(async (session) => {
     const before = await loadProduct(id, session);
     findColour(before, colourId);
-    if (input.name && fromPos(before)) throw posManaged('The colour name');
+    if (fromPos(before)) throw posManaged('The colour');
     if (input.name) assertColourNameFree(before, input.name, colourId);
     const set = Object.fromEntries(
       Object.entries(input)
@@ -1255,6 +1312,7 @@ export async function loadSaleViews(
       sellable:
         variant.active &&
         product.status === ProductStatus.PUBLISHED &&
+        !product.posOffSale &&
         product.categoryId !== null &&
         activeCategories.has(product.categoryId.toHexString()),
     });

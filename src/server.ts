@@ -11,6 +11,11 @@ async function main(): Promise<void> {
   const { allJobs } = await import('./jobs/index.js');
 
   await connectDb(env.MONGODB_URI);
+  // Products an earlier POS sync took off the storefront come back, shown as not available.
+  const { retireHiddenByPos } = await import('./modules/catalogue/pos-products.js');
+  const restored = await retireHiddenByPos();
+  if (restored > 0)
+    logger.info({ restored }, 'Products off sale in the POS are back, shown as not available');
   const app = createApp();
   const server = app.listen(env.PORT, (error?: Error) => {
     if (error) {

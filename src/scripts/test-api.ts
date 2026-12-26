@@ -120,11 +120,32 @@ function fakePosShop(pos: FakePos): void {
     onHand: 20,
     reserved: (n: number) => (n % 3 === 0 ? 1 : 0),
   };
-  pos.shirt({ id: 'pos-p1', code: 'RN1', name: 'Round neck', price: 15_000, cost: 8_000 }, grid);
+  // Colours picked when the product was added in the POS, with their swatch.
+  const colours = [
+    { name: 'Black', key: 'BLACK', hex: '#111111' },
+    { name: 'White', key: 'WHITE', hex: '#FFFFFF' },
+  ];
   pos.shirt(
-    { id: 'pos-p2', code: 'OV1', name: 'Oversized', type: 'OVERSIZED', price: 25_000 },
+    { id: 'pos-p1', code: 'RN1', name: 'Round neck', price: 15_000, cost: 8_000, colours },
     grid,
   );
+  pos.shirt(
+    { id: 'pos-p2', code: 'OV1', name: 'Oversized', type: 'OVERSIZED', price: 25_000, colours },
+    grid,
+  );
+  // Added in the POS in its Printed category with two colours from the list, no stock received yet.
+  pos.category({ id: 'cat-printed', name: 'Printed', active: true });
+  pos.product({
+    id: 'pos-p3',
+    code: 'PR1',
+    name: 'Printed tee',
+    categoryId: 'cat-printed',
+    price: 30_000,
+    colours: [
+      { name: 'Navy blue', key: 'NAVY-BLUE', hex: '#1F2A44' },
+      { name: 'Red', key: 'RED', hex: '#C62828' },
+    ],
+  });
 }
 
 /** The POS folder on its own server and database, connected to the fake POS. */

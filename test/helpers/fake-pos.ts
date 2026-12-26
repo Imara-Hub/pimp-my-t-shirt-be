@@ -10,11 +10,23 @@ export interface FakePosProduct {
   code: string;
   name: string;
   type: string;
+  /** One of the fake POS's categories ('cat-plain' unless given). */
+  categoryId: string;
+  /** As the POS keeps them: picked when the product is made, or added by a delivery (hex null). */
+  colours: { name: string; key: string; hex: string | null }[];
   price: number;
   cost: number;
   active: boolean;
   updatedAt: Date;
 }
+
+export interface FakePosCategory {
+  id: string;
+  name: string;
+  active: boolean;
+}
+
+const PLAIN_CATEGORY: FakePosCategory = { id: 'cat-plain', name: 'Plain', active: true };
 
 export interface FakePosVariant {
   id: string;
@@ -58,10 +70,14 @@ const refusal = (code: string, message: string, extensions: Record<string, unkno
  * It can be switched off or made to answer badly.
  */
 export class FakePos {
+  /** Sent in full on every read, as the POS does. Starts with Plain (every product's unless given). */
+  categories: FakePosCategory[] = [PLAIN_CATEGORY];
   products: FakePosProduct[] = [];
   variants: FakePosVariant[] = [];
   /** 'up' answers; 'down' closes the connection; 'bad' answers with the wrong shape. */
   mode: 'up' | 'down' | 'bad' = 'up';
+  /** The next onlineHold is taken, then its answer is lost (the connection drops), like a timeout. */
+  loseNextHoldAnswer = false;
   /** The `since` of each request, and its key header. */
   requests: { since: string | null; key: string | undefined; op: string }[] = [];
   holds = new Map<string, FakePosHold>();
@@ -80,6 +96,8 @@ export class FakePos {
   ): FakePosProduct {
     const product = {
       type: 'ROUND_NECK',
+      categoryId: 'cat-plain',
+      colours: [],
       price: 15_000,
       cost: 8_000,
       active: true,
@@ -104,6 +122,15 @@ export class FakePos {
       updatedAt: this.tick(),
     };
     this.variants = [...this.variants.filter((x) => x.id !== v.id), variant];
+    // As the POS: a delivery of a colour the product does not have adds it to the product.
+    const product = this.products.find((x) => x.id === variant.productId);
+    if (product && !product.colours.some((c) => c.key === variant.colourKey)) {
+      product.colours = [
+        ...product.colours,
+        { name: variant.colour, key: variant.colourKey, hex: null },
+      ];
+      product.updatedAt = this.tick();
+    }
     return variant;
   }
 
@@ -139,6 +166,13 @@ export class FakePos {
   }
 
   /** Changes a product or variant as the POS would (its updatedAt, and a variant's stockVersion, move on). */
+  /** Adds or changes a category. As in the POS, its products are sent again on the next read. */
+  category(c: FakePosCategory): FakePosCategory {
+    this.categories = [...this.categories.filter((x) => x.id !== c.id), c];
+    for (const p of this.products) if (p.categoryId === c.id) p.updatedAt = this.tick();
+    return c;
+  }
+
   change(id: string, fields: Record<string, unknown>): void {
     const product = this.products.find((x) => x.id === id);
     if (product) Object.assign(product, fields, { updatedAt: this.tick() });
@@ -320,6 +354,12 @@ export class FakePos {
           res.end(JSON.stringify({ data: { onlineCatalogue: { products: 'nope' } } }));
           return;
         }
+        if (op === 'onlineHold' && this.loseNextHoldAnswer) {
+          this.loseNextHoldAnswer = false;
+          this.holdOp(body);
+          req.socket.destroy();
+          return;
+        }
         if (op !== 'onlineCatalogue') {
           res.end(JSON.stringify(this.holdOp(body)));
           return;
@@ -331,6 +371,7 @@ export class FakePos {
           JSON.stringify({
             data: {
               onlineCatalogue: {
+                categories: this.categories,
                 products: this.products.filter(after).map(strip),
                 variants: this.variants.filter(after).map(strip),
                 until: until.toISOString(),
@@ -351,11 +392,13 @@ export class FakePos {
   }
 
   reset(): void {
+    this.categories = [PLAIN_CATEGORY];
     this.products = [];
     this.variants = [];
     this.requests = [];
     this.holds.clear();
     this.mode = 'up';
+    this.loseNextHoldAnswer = false;
   }
 }
 

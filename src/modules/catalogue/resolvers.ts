@@ -6,6 +6,7 @@ import type { CategoryRecord, ProductRecord, VariantRecord } from './model.js';
 import { shownCompareAt, variantCompareAt, variantCost, variantPrice } from './pricing.js';
 import { availableOf, isFewLeft, isLowStock } from '../stock/service.js';
 import * as catalogue from './service.js';
+import { categoryFromPos } from './pos-category.js';
 import { createPrintedProduct } from './pos-products.js';
 
 /** The shop-wide low-stock threshold, read once per request. */
@@ -63,6 +64,7 @@ export const catalogueResolvers: Resolvers = {
     updateProduct: (_p, { id, input }, ctx) => catalogue.updateProduct(actorFrom(ctx), id, input),
     setProductStatus: (_p, { id, status }, ctx) =>
       catalogue.setProductStatus(actorFrom(ctx), id, status),
+    publishReadyProducts: (_p, _args, ctx) => catalogue.publishReadyProducts(actorFrom(ctx)),
     addProductColour: (_p, { productId, input }, ctx) =>
       catalogue.addProductColour(actorFrom(ctx), productId, input),
     updateProductColour: (_p, { productId, colourId, input }, ctx) =>
@@ -80,6 +82,7 @@ export const catalogueResolvers: Resolvers = {
     imageUrl: (c) => publicUrlOf(c.imageKey ?? null),
     imageThumbnailUrl: (c) => publicUrlOf(c.imageThumbnailKey ?? null),
     imageUploadId: (c) => c.imageUploadId?.toString() ?? null,
+    fromPos: (c) => Boolean(c.posCategoryId),
   },
   ProductColour: {
     id: (c) => c._id.toString(),
@@ -102,14 +105,17 @@ export const catalogueResolvers: Resolvers = {
     },
     variants: (p, _args, ctx) => variantsOf(p, ctx, { activeOnly: true }),
     inStock: async (p, _args, ctx) =>
+      !p.posOffSale &&
       (await variantsOf(p, ctx, { activeOnly: true })).some(
         ({ variant }) => availableOf(variant) > 0,
       ),
+    onSale: (p) => !p.posOffSale,
   },
   ProductVariant: {
     ...variantBase,
-    inStock: ({ variant }) => availableOf(variant) > 0,
-    fewLeft: async ({ variant }, _args, ctx) => isFewLeft(variant, await shopThreshold(ctx)),
+    inStock: ({ variant, product }) => !product.posOffSale && availableOf(variant) > 0,
+    fewLeft: async ({ variant, product }, _args, ctx) =>
+      !product.posOffSale && isFewLeft(variant, await shopThreshold(ctx)),
   },
   CatalogueProduct: {
     id: (p) => p._id.toString(),
@@ -129,7 +135,8 @@ export const catalogueResolvers: Resolvers = {
     printBase: (p) =>
       p.printBaseProductId ? catalogue.getCatalogueProduct(p.printBaseProductId.toString()) : null,
     printFee: (p) => p.printFee ?? null,
-    hiddenByPos: (p) => p.hiddenByPos ?? false,
+    posOffSale: (p) => p.posOffSale ?? false,
+    categoryFromPos: (p) => categoryFromPos(p),
     priceRange: (p) => priceRange(p),
     variants: (p, _args, ctx) => variantsOf(p, ctx, { activeOnly: false }),
   },
