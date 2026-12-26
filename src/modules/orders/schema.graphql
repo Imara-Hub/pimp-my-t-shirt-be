@@ -178,7 +178,21 @@ extend type Customer {
   orders: [Order!]!
 }
 
+"""
+Which ways to pay exist now. Comes from the server's gateways, not from shop settings: pay on delivery
+and at pickup need the SMS gateway (the phone code), online payment needs the payment gateway.
+"""
+type Ordering {
+  "False: catalogue only. Checkout answers ORDERS_CLOSED; show that orders open soon."
+  ordersOpen: Boolean!
+  onlinePayment: Boolean!
+  "Pay on delivery and at pickup (each still depends on the delivery zone, pickup and live settings)."
+  payOnDelivery: Boolean!
+}
+
 extend type Query {
+  "Whether the shop takes orders now, and how buyers can pay."
+  ordering: Ordering! @public
   "Public tracking: the public code and the phone number used for the order."
   trackOrder(publicCode: String!, phone: String!): PublicOrder! @public
   order(id: ID!): Order! @staff(roles: [MANAGER, ORDER_STAFF])

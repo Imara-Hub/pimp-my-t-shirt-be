@@ -218,7 +218,14 @@ const masked = (m: Pick<OutboxRecord, 'channel' | 'to'>) =>
 
 async function deliver(m: OutboxRecord): Promise<void> {
   if (m.channel === NotificationChannel.SMS) await getSms().send(m.to, m.text);
-  else await getEmail().send({ to: m.to, subject: m.subject ?? '', text: m.text });
+  else {
+    await getEmail().send({
+      id: m._id.toHexString(),
+      to: m.to,
+      subject: m.subject ?? '',
+      text: m.text,
+    });
+  }
 }
 
 /**

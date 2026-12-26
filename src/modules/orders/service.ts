@@ -53,6 +53,7 @@ import { getSettings } from '../settings/service.js';
 import type { ReservationRecord } from '../stock/model.js';
 import { confirmReservation, onHoldExpired, reserveStock } from '../stock/service.js';
 import { orderMoved, orderMoving } from './hooks.js';
+import { requireOrdersOpen } from './ordering.js';
 import {
   CHECKOUT_CLAIM_MS,
   CheckoutClaimModel,
@@ -208,6 +209,8 @@ export async function placeOrder(rawInput: unknown, meta: OrderMeta): Promise<Pl
   const earlier = await repeatOf(input.clientRequestId, input.cartToken);
   if (earlier) return { order: earlier, created: false, codeSent: false, paymentStarted: false };
   await orderLimits.checkoutsByIp.hit(ipKey(meta.ip));
+  // Before anything is held in the POS: no way to pay means no order.
+  requireOrdersOpen();
 
   let placed: { order: OrderRecord; code: string | null };
   // One attempt per clientRequestId at a time: a repeat sent meanwhile (a double click) waits for

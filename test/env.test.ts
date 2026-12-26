@@ -100,6 +100,56 @@ describe('env validation', () => {
     );
   });
 
+  it('production accepts SMS and payments off and Resend email, never the test drivers', () => {
+    const production = {
+      ...valid,
+      NODE_ENV: 'production',
+      CORS_ORIGINS: 'https://pimpmytshirt.com',
+      POS_API_URL: 'https://pos-api.example.com',
+      POS_API_KEY: 'p'.repeat(32),
+      MOCK_PAYMENT_WEBHOOK_SECRET: undefined,
+      SMS_DRIVER: 'none',
+      PAYMENT_DRIVER: 'none',
+      EMAIL_DRIVER: 'resend',
+      RESEND_API_KEY: 're_' + 'k'.repeat(30),
+      EMAIL_FROM: 'Pimp My T-shirt <orders@pimpmytshirt.com>',
+    };
+    expect(parseEnv(production)).toMatchObject({
+      SMS_DRIVER: 'none',
+      PAYMENT_DRIVER: 'none',
+      EMAIL_DRIVER: 'resend',
+      EMAIL_FROM: 'Pimp My T-shirt <orders@pimpmytshirt.com>',
+    });
+    expect(parseEnv({ ...production, EMAIL_FROM: 'orders@pimpmytshirt.com' }).EMAIL_FROM).toBe(
+      'orders@pimpmytshirt.com',
+    );
+    expect(() => parseEnv({ ...production, SMS_DRIVER: 'console' })).toThrow(EnvError);
+    expect(() =>
+      parseEnv({
+        ...production,
+        PAYMENT_DRIVER: 'mock',
+        MOCK_PAYMENT_WEBHOOK_SECRET: 'm'.repeat(32),
+      }),
+    ).toThrow(EnvError);
+    expect(() => parseEnv({ ...production, EMAIL_DRIVER: 'console' })).toThrow(EnvError);
+  });
+
+  it.each([
+    ['Resend without its key', { RESEND_API_KEY: undefined }],
+    ['Resend without a sender', { EMAIL_FROM: undefined }],
+    ['a Resend key of the wrong form', { RESEND_API_KEY: 'sk_123' }],
+    ['a sender that is not an address', { EMAIL_FROM: 'Pimp My T-shirt' }],
+    ['a reply-to that is not an address', { EMAIL_REPLY_TO: 'help' }],
+  ])('rejects %s', (_label, extra) => {
+    const resend = {
+      ...valid,
+      EMAIL_DRIVER: 'resend',
+      RESEND_API_KEY: 're_' + 'k'.repeat(30),
+      EMAIL_FROM: 'orders@pimpmytshirt.com',
+    };
+    expect(() => parseEnv({ ...resend, ...extra })).toThrow(EnvError);
+  });
+
   it('coerces PORT from a string', () => {
     expect(parseEnv({ ...valid, PORT: '8080' }).PORT).toBe(8080);
   });

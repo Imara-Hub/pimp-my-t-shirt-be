@@ -172,6 +172,13 @@ export const ErrorCode = {
    * order may still be made, so the buyer sends the same clientRequestId again.
    */
   CHECKOUT_IN_PROGRESS: 'CHECKOUT_IN_PROGRESS',
+
+  // Catalogue-only launch
+  /**
+   * Orders are not open yet: there is no SMS gateway (pay on delivery needs its code) and no payment
+   * gateway. The shop shows its catalogue only (query `ordering`).
+   */
+  ORDERS_CLOSED: 'ORDERS_CLOSED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
