@@ -101,8 +101,11 @@ const EnvSchema = z
       z.string().min(32, { message: 'must be at least 32 characters' }).optional(),
     ),
 
-    /** Email (Feature 13). console: development and tests only. resend: Resend, with the values below. */
-    EMAIL_DRIVER: z.enum(['console', 'resend']).default('console'),
+    /**
+     * Email (Feature 13). console: development and tests only. resend: Resend, with the values below.
+     * none: no provider yet (allowed in production): queued emails wait until one is set.
+     */
+    EMAIL_DRIVER: z.enum(['console', 'resend', 'none']).default('console'),
     /** Resend API key (re_...). Required with EMAIL_DRIVER=resend. */
     RESEND_API_KEY: optionalString.pipe(z.string().startsWith('re_').optional()),
     /** Sender, on a domain verified in Resend, e.g. `Pimp My T-shirt <orders@pimpmytshirt.com>`. */
@@ -148,7 +151,7 @@ const EnvSchema = z
     path: ['SMS_DRIVER'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.EMAIL_DRIVER !== 'console', {
-    message: 'console email is for development only; set a real email provider in production',
+    message: 'console email is for development only; set Resend, or none, in production',
     path: ['EMAIL_DRIVER'],
   })
   .refine((env) => env.NODE_ENV !== 'production' || env.PAYMENT_DRIVER !== 'mock', {

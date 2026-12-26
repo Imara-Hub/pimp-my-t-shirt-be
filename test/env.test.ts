@@ -132,6 +132,15 @@ describe('env validation', () => {
       }),
     ).toThrow(EnvError);
     expect(() => parseEnv({ ...production, EMAIL_DRIVER: 'console' })).toThrow(EnvError);
+    // No email provider yet: allowed, and needs no Resend values.
+    expect(
+      parseEnv({
+        ...production,
+        EMAIL_DRIVER: 'none',
+        RESEND_API_KEY: undefined,
+        EMAIL_FROM: undefined,
+      }).EMAIL_DRIVER,
+    ).toBe('none');
   });
 
   it.each([

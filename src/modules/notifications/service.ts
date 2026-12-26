@@ -5,7 +5,7 @@ import { logger } from '../../lib/logger.js';
 import { type Connection, newestFirst } from '../../lib/pagination.js';
 import { maskPhone } from '../../lib/phone.js';
 import { parseInput } from '../../lib/validate.js';
-import { getEmail } from '../../providers/email/index.js';
+import { emailAvailable, getEmail } from '../../providers/email/index.js';
 import { getSms } from '../../providers/sms/index.js';
 import {
   MAX_SEND_ATTEMPTS,
@@ -240,12 +240,15 @@ export async function sendDueNotifications(
 ): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
+  const emailOn = emailAvailable();
   for (let i = 0; i < batch; i++) {
     const m = await OutboxModel.findOneAndUpdate(
       {
         status: NotificationStatus.PENDING,
         nextAttemptAt: { $lte: now },
         $or: [{ claimedUntil: null }, { claimedUntil: { $lte: now } }],
+        // No email provider yet (EMAIL_DRIVER=none): emails wait, untouched, until one is set.
+        ...(emailOn ? {} : { channel: { $ne: NotificationChannel.EMAIL } }),
       },
       { $set: { claimedUntil: new Date(now.getTime() + SEND_CLAIM_SECONDS * 1000) } },
       { sort: { nextAttemptAt: 1 }, returnDocument: 'after' },

@@ -3,7 +3,7 @@ import type { Types } from 'mongoose';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../http/app.js';
 import { withTransaction } from '../../lib/transactions.js';
-import { ConsoleEmail, setEmail } from '../../providers/email/index.js';
+import { ConsoleEmail, NoEmail, setEmail } from '../../providers/email/index.js';
 import { MockPaymentProvider } from '../../providers/payment/mock.js';
 import { setPayments } from '../../providers/payment/index.js';
 import { ConsoleSms, setSms } from '../../providers/sms/index.js';
@@ -341,6 +341,23 @@ describe('sendDueNotifications', () => {
     expect(emailSpy.mock.calls.map(([m]) => m.id).sort()).toEqual(
       emails.map((m) => m._id.toHexString()).sort(),
     );
+  });
+
+  it('with email off (EMAIL_DRIVER=none), emails wait untouched and go out once a provider is set', async () => {
+    await confirmedPod();
+    setEmail(new NoEmail());
+    const first = await notifications.sendDueNotifications();
+    expect(first.failed).toBe(0);
+    const waiting = await outbox({ channel: 'EMAIL' });
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(waiting.every((m) => m.status === 'PENDING' && m.attempts === 0 && !m.lastError)).toBe(
+      true,
+    );
+    expect((await outbox({ channel: 'SMS' })).every((m) => m.status === 'SENT')).toBe(true);
+
+    setEmail(email);
+    expect(await notifications.sendDueNotifications()).toEqual({ sent: waiting.length, failed: 0 });
+    expect((await outbox({ channel: 'EMAIL' })).every((m) => m.status === 'SENT')).toBe(true);
   });
 
   it('a failed SMS is retried later and given up after the last try; the order is untouched', async () => {
